@@ -808,7 +808,7 @@ SaveImage(
 {
     HANDLE File;
     ULONG Written = 0;
-    NTSTATUS Status = IO_CreateWin32File(&File, Path, NULL, FILE_WRITE_DATA | SYNCHRONIZE, FILE_SHARE_READ,
+    NTSTATUS Status = IO_CreateWin32File(&File, Path, FILE_WRITE_DATA | SYNCHRONIZE, FILE_SHARE_READ,
                                          FILE_OVERWRITE_IF, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
     if (!NT_SUCCESS(Status))
     {

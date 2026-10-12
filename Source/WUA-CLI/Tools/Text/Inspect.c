@@ -95,7 +95,6 @@ Command(VOID)
 
     Status = IO_CreateWin32File(&hFile,
                                 File,
-                                NULL,
                                 FILE_READ_DATA | SYNCHRONIZE,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 FILE_OPEN,

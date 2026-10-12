@@ -38,7 +38,9 @@ Util_Proc_GetProductName(
 {
     DWORD dw, Ignored;
     UINT u;
-    PVOID pInfo;
+    PVOID pInfo = NULL;
+    UNICODE_STRING Path;
+    LOGICAL Result = FALSE;
     struct
     {
         WORD Language;
@@ -51,25 +53,28 @@ Util_Proc_GetProductName(
     {
         return FALSE;
     }
-    dw = GetFileVersionInfoSizeExW(FILE_VER_GET_LOCALISED, File, &Ignored);
-    if (dw == 0)
+    if (!NT_SUCCESS(NT_Win32PathToNtPath(File, &Path)))
     {
         return FALSE;
+    }
+    Path.Buffer[1] = L'\\';
+    dw = GetFileVersionInfoSizeExW(FILE_VER_GET_LOCALISED, Path.Buffer, &Ignored);
+    if (dw == 0)
+    {
+        goto Exit;
     }
     pInfo = Mem_Alloc(dw);
     if (pInfo == NULL)
     {
-        return FALSE;
+        goto Exit;
     }
-    if (!GetFileVersionInfoExW(FILE_VER_GET_LOCALISED | FILE_VER_GET_PREFETCHED, File, 0, dw, pInfo))
+    if (!GetFileVersionInfoExW(FILE_VER_GET_LOCALISED | FILE_VER_GET_PREFETCHED, Path.Buffer, 0, dw, pInfo))
     {
-        Mem_Free(pInfo);
-        return FALSE;
+        goto Exit;
     }
     if (!VerQueryValueW(pInfo, L"\\VarFileInfo\\Translation", (PVOID*)(&pTranslation), &u))
     {
-        Mem_Free(pInfo);
-        return FALSE;
+        goto Exit;
     }
     uTranslationCount = u / sizeof(*pTranslation);
     wLanguage = GetUserDefaultUILanguage();
@@ -78,8 +83,8 @@ Util_Proc_GetProductName(
         if (pTranslation[i].Language == wLanguage &&
             QueryProductName(pInfo, pTranslation[i].Language, pTranslation[i].CodePage, Buffer, BufferCch))
         {
-            Mem_Free(pInfo);
-            return TRUE;
+            Result = TRUE;
+            goto Exit;
         }
     }
     if (QueryProductName(pInfo,
@@ -95,10 +100,11 @@ Util_Proc_GetProductName(
         (uTranslationCount != 0 &&
          QueryProductName(pInfo, pTranslation[0].Language, pTranslation[0].CodePage, Buffer, BufferCch)))
     {
-        Mem_Free(pInfo);
-        return TRUE;
+        Result = TRUE;
     }
 
+Exit:
     Mem_Free(pInfo);
-    return FALSE;
+    NT_FreeNtPath(&Path);
+    return Result;
 }

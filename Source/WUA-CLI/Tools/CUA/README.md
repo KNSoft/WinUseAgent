@@ -101,4 +101,4 @@ Workers start hidden under the same account. Standard accounts operate directly;
 | `Text Inspect` | `File=<path>`; size, encoding, BOM and line endings |
 | `File Recycle` | `File=<path>`; move to Recycle Bin |
 
-Run Locate shares the CUA session route. Files are on the same machine in all sessions. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.
+Run Locate shares the CUA session route; relative Path resolves in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. Files are on the same machine in all sessions. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.

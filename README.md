@@ -15,18 +15,10 @@ Read the [agent workflow](Source/WUA-CLI/AGENTS.md) and [tool reference](Source/
 
 ## Build
 
-Use Visual Studio's C++ workload, Windows SDK, Git and NuGet CLI. Until MLE publishes its
-`PS_CreateProcess` flags update, build the pinned public MLE source and restore dependencies once:
+Use Visual Studio's C++ workload, Windows SDK and NuGet CLI. Restore dependencies and build the whole solution:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File Source/Build/Build-MLE.ps1
-```
-
-The script verifies the source and patch hashes, builds the four x64/x86 Debug/Release libraries,
-and restores `1.0.12-beta.local.4` from `Source/OutDir/MleLocal4`. It does not use another MLE checkout.
-Then build the whole solution:
-
-```powershell
+nuget restore Source/WUA-CLI/packages.config -PackagesDirectory Source/packages
 msbuild Source/WinUseAgent.slnx /m /p:Configuration=Release /p:Platform=x64
 msbuild Source/WinUseAgent.slnx /m /p:Configuration=Release /p:Platform=x86
 ```

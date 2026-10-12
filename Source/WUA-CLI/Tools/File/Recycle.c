@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include <shobjidl.h>
 
 static PWSTR File;
 
@@ -15,36 +16,85 @@ _Ret_maybenull_
 IJsonObject*
 Command(VOID)
 {
-    SIZE_T cchFile;
-    INT Result;
-    PWSTR MultiSzFile;
-    SHFILEOPSTRUCTW FileOp = { 0 };
+    UNICODE_STRING Path;
+    PWSTR ParsingName;
+    IShellItem* Item = NULL;
+    IFileOperation* Operation = NULL;
+    BOOL Aborted = FALSE;
+    PCSTR FailureText;
+    NTSTATUS Status;
+    HRESULT Hr;
 
     if (File == NULL || *File == UNICODE_NULL)
     {
         return BuildErrorOutput(E_INVALIDARG, "Parameter \"File\" is required.");
     }
 
-    cchFile = wcslen(File);
-    MultiSzFile = (PWSTR)(Mem_Alloc((cchFile + 2) * sizeof(WCHAR)));
-    if (MultiSzFile == NULL)
+    Status = NT_Win32PathToNtPath(File, &Path);
+    if (!NT_SUCCESS(Status))
     {
-        return BuildErrorOutput(E_OUTOFMEMORY, "Failed to allocate file path buffer.");
+        return BuildErrorOutput(Err_NtStatusToHr(Status), "NT_Win32PathToNtPath failed.");
     }
-    RtlCopyMemory(MultiSzFile, File, cchFile * sizeof(WCHAR));
-    MultiSzFile[cchFile] = MultiSzFile[cchFile + 1] = UNICODE_NULL;
-    FileOp.wFunc = FO_DELETE;
-    FileOp.pFrom = MultiSzFile;
-    FileOp.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-    Result = SHFileOperationW(&FileOp);
-    Mem_Free(MultiSzFile);
-
-    if (Result != 0)
+    // Borrow the normalized DOS or UNC name while retaining the allocation base for cleanup.
+    if (RtlPrefixUnicodeString((PUNICODE_STRING)&_Inline_RtlUncPathPrefix, &Path, TRUE) != FALSE)
     {
-        return BuildErrorOutput(E_FAIL, "SHFileOperationW failed with code %d", Result);
-    } else if (FileOp.fAnyOperationsAborted)
+        ParsingName = Path.Buffer + _Inline_RtlUncPathPrefix.Length / sizeof(WCHAR) - 2;
+        ParsingName[0] = L'\\';
+    } else
     {
-        return BuildErrorOutput(HRESULT_FROM_WIN32(ERROR_CANCELLED), "SHFileOperationW operation was aborted.");
+        ParsingName = Path.Buffer + _Inline_RtlDosPathPrefix.Length / sizeof(WCHAR);
+        if (RtlDetermineDosPathNameType_U(ParsingName) != RtlPathTypeDriveAbsolute)
+        {
+            NT_FreeNtPath(&Path);
+            return BuildErrorOutput(E_INVALIDARG, "File must resolve to a drive or UNC path.");
+        }
+    }
+    Hr = SHCreateItemFromParsingName(ParsingName, NULL, &IID_IShellItem, (PVOID*)&Item);
+    NT_FreeNtPath(&Path);
+    if (FAILED(Hr))
+    {
+        return BuildErrorOutput(Hr, "SHCreateItemFromParsingName failed.");
+    }
+    FailureText = "CoCreateInstance(CLSID_FileOperation) failed.";
+    Hr = CoCreateInstance(&CLSID_FileOperation, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOperation, (PVOID*)&Operation);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    FailureText = "IFileOperation::SetOperationFlags failed.";
+    Hr = Operation->lpVtbl->SetOperationFlags(Operation,
+        FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    FailureText = "IFileOperation::DeleteItem failed.";
+    Hr = Operation->lpVtbl->DeleteItem(Operation, Item, NULL);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    FailureText = "IFileOperation::PerformOperations failed.";
+    Hr = Operation->lpVtbl->PerformOperations(Operation);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    FailureText = "IFileOperation::GetAnyOperationsAborted failed.";
+    Hr = Operation->lpVtbl->GetAnyOperationsAborted(Operation, &Aborted);
+Exit:
+    if (Operation != NULL)
+    {
+        Operation->lpVtbl->Release(Operation);
+    }
+    Item->lpVtbl->Release(Item);
+    if (FAILED(Hr))
+    {
+        return BuildErrorOutput(Hr, "%s", FailureText);
+    }
+    if (Aborted != FALSE)
+    {
+        return BuildErrorOutput(HRESULT_FROM_WIN32(ERROR_CANCELLED), "IFileOperation operation was aborted.");
     }
     return BuildSuccessOutput(NULL);
 }

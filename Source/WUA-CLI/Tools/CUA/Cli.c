@@ -114,7 +114,7 @@ ConfigureChildSessionMain(
         Hr = E_ACCESSDENIED;
         goto Exit;
     }
-    Status = IO_CreateWin32File(&File, Path, NULL, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
+    Status = IO_CreateWin32File(&File, Path, FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
                                 FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | FILE_OPEN_REPARSE_POINT);
     if (!NT_SUCCESS(Status))
@@ -312,7 +312,7 @@ TryElevatedSettings(
     }
     if (NT_SUCCESS(Status))
     {
-        Status = NT_InitWin32PathObject(&Object, Path, NULL, &NtPath);
+        Status = NT_InitWin32PathObject(&Object, Path, &NtPath);
     }
     if (!NT_SUCCESS(Status))
     {
@@ -479,9 +479,7 @@ WuaCliMain(
     WCHAR SessionText[11];
     UNICODE_STRING Path;
     UNICODE_STRING FullPath = { 0 };
-    UNICODE_STRING DynamicFullPath = { 0 };
-    PUNICODE_STRING UsedPath;
-    RTL_PATH_TYPE PathType;
+    PWSTR Name;
     PCWSTR Command;
     PCWSTR Invalid;
     DWORD OwnSession = NtCurrentPeb()->SessionId;
@@ -630,21 +628,45 @@ WuaCliMain(
         }
     }
     SessionId = Session;
-    if (CuaHas(&Request.Parameters, CuaParamOutFile) != FALSE)
+    // Resolve file paths in the CLI's working directory before routing to a Worker.
+    Parameter = CuaHas(&Request.Parameters, CuaParamOutFile) != FALSE ? CuaParamOutFile : CuaParamPath;
+    if (CuaHas(&Request.Parameters, Parameter) != FALSE)
     {
-        Status = RtlInitUnicodeStringEx(&Path, CuaString(&Request.Parameters, CuaParamOutFile, L""));
+        Status = RtlInitUnicodeStringEx(&Path, CuaString(&Request.Parameters, Parameter, L""));
         if (!NT_SUCCESS(Status) || Path.Length == 0)
         {
             Hr = E_INVALIDARG;
             goto Exit;
         }
-        Status = RtlGetFullPathName_UstrEx(&Path, &FullPath, &DynamicFullPath, &UsedPath, NULL, NULL, &PathType, NULL);
+        Status = NT_Win32PathToNtPath(Path.Buffer, &FullPath);
         if (!NT_SUCCESS(Status))
         {
             Hr = Err_NtStatusToHr(Status);
             goto Exit;
         }
-        Hr = CuaSetString(&Request.Parameters, CuaParamOutFile, UsedPath->Buffer);
+        if (RtlPrefixUnicodeString((PUNICODE_STRING)&_Inline_RtlDosPathPrefix, &FullPath, FALSE) == FALSE)
+        {
+            Hr = E_UNEXPECTED;
+            goto Exit;
+        }
+        if (Parameter == CuaParamOutFile)
+        {
+            FullPath.Buffer[1] = L'\\';
+            Name = FullPath.Buffer;
+        } else if (RtlPrefixUnicodeString((PUNICODE_STRING)&_Inline_RtlUncPathPrefix, &FullPath, TRUE) != FALSE)
+        {
+            Name = FullPath.Buffer + _Inline_RtlUncPathPrefix.Length / sizeof(WCHAR) - 2;
+            Name[0] = L'\\';
+        } else
+        {
+            Name = FullPath.Buffer + _Inline_RtlDosPathPrefix.Length / sizeof(WCHAR);
+            if (RtlDetermineDosPathNameType_U(Name) != RtlPathTypeDriveAbsolute)
+            {
+                Hr = E_INVALIDARG;
+                goto Exit;
+            }
+        }
+        Hr = CuaSetString(&Request.Parameters, Parameter, Name);
         if (FAILED(Hr))
         {
             goto Exit;
@@ -733,7 +755,10 @@ Exit:
         }
     }
 Cleanup:
-    RtlFreeUnicodeString(&DynamicFullPath);
+    if (FullPath.Buffer != NULL)
+    {
+        NT_FreeNtPath(&FullPath);
+    }
     CuaFreeRequest(&Request);
     if (Reply != NULL)
     {

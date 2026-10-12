@@ -73,16 +73,25 @@ Command(VOID)
     PWSTR CommandLine;
     STARTUPINFOW si;
     NTSTATUS Status;
+    UNICODE_STRING Path;
 
     if (Program == NULL || *Program == UNICODE_NULL)
     {
         return BuildErrorOutput(E_INVALIDARG, "Parameter \"Program\" is required.");
     }
 
-    Status = BuildCommandLineWithProgram(Program, Arguments, &CommandLine);
+    Status = NT_Win32PathToNtPath(Program, &Path);
     if (!NT_SUCCESS(Status))
     {
-        return BuildErrorOutput(HRESULT_FROM_NT(Status), "Failed to build command line.");
+        return BuildErrorOutput(Err_NtStatusToHr(Status), "NT_Win32PathToNtPath failed.");
+    }
+    // Convert the normalized NT prefix to an extended Win32 path for process creation.
+    Path.Buffer[1] = L'\\';
+    Status = BuildCommandLineWithProgram(Path.Buffer, Arguments, &CommandLine);
+    if (!NT_SUCCESS(Status))
+    {
+        NT_FreeNtPath(&Path);
+        return BuildErrorOutput(Err_NtStatusToHr(Status), "Failed to build command line.");
     }
     if (_wcsicmp(Level, L"AuthenticatedUsers") == 0)
     {
@@ -93,6 +102,7 @@ Command(VOID)
     } else
     {
         PS_FreeCommandLineBuffer(CommandLine);
+        NT_FreeNtPath(&Path);
         return BuildErrorOutput(E_INVALIDARG, "Parameter \"Level\" should be \"AuthenticatedUsers\" or \"Users\".");
     }
 
@@ -100,14 +110,15 @@ Command(VOID)
     if (!NT_SUCCESS(Status))
     {
         PS_FreeCommandLineBuffer(CommandLine);
-        return BuildErrorOutput(HRESULT_FROM_NT(Status), "CreateFilteredToken failed.");
+        NT_FreeNtPath(&Path);
+        return BuildErrorOutput(Err_NtStatusToHr(Status), "CreateFilteredToken failed.");
     }
 
     RtlZeroMemory(&si, sizeof(si));
     RtlZeroMemory(&pi, sizeof(pi));
     si.cb = sizeof(si);
     if (CreateProcessAsUserW(Token,
-                             Program,
+                             Path.Buffer,
                              CommandLine,
                              NULL,
                              NULL,
@@ -118,15 +129,16 @@ Command(VOID)
                              &si,
                              &pi))
     {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
+        NtClose(pi.hThread);
+        NtClose(pi.hProcess);
         j = BuildSuccessOutput(NULL);
     } else
     {
         j = BuildErrorOutput(HRESULT_FROM_WIN32(Err_GetLastError()), "CreateProcessAsUserW failed.");
     }
-    CloseHandle(Token);
+    NtClose(Token);
     PS_FreeCommandLineBuffer(CommandLine);
+    NT_FreeNtPath(&Path);
 
     return j;
 }

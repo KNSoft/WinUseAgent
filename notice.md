@@ -2,17 +2,33 @@
 
 CUA 位于 WUA-CLI 的同一工程和 EXE。公开入口使用 Windows Session ID、HWND 和截图坐标；不暴露捕获后端、RPC、View 或自定义引用。用法见 [Agent Guide](Source/WUA-CLI/AGENTS.md)、[命令参考](Source/WUA-CLI/Tools/CUA/README.md) 和 [调用示例](Source/WUA-CLI/Tools/CUA/Examples.md)。
 
-## 本地 MLE 构建
+## 依赖与长路径
 
-WUA 暂时依赖尚未发布的 `KNSoft.MakeLifeEasier 1.0.12-beta.local.4`。为复现构建，在仓库根目录运行：
+现使用正式 NuGet 包 `KNSoft.MakeLifeEasier 1.0.13-beta` 和 `KNSoft.NDK 1.2.76-beta`。`PS_CreateProcess` 已提供 CreationFlags，原本地包和构建补丁已移除；构建步骤见 README。
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File Source/Build/Build-MLE.ps1
-msbuild Source/WinUseAgent.slnx /m /p:Configuration=Release /p:Platform=x64
-msbuild Source/WinUseAgent.slnx /m /p:Configuration=Release /p:Platform=x86
-```
+文件读写及截图 OutFile 使用新版 MLE 的动态 NT 路径转换；相对 OutFile 和 Run Locate 的 Path 在 CLI 端解析，避免 Worker 工作目录影响保存或定位位置。版本信息读取和 Run Restrict 的 Program 使用扩展 DOS 路径；Restrict 保留原有令牌和环境继承行为。File Recycle 使用 Shell PIDL / IFileOperation；Shell 解析需要普通 DOS / UNC 名称，不能直接传入 `\\?\` 前缀。
 
-脚本下载固定 MLE 公开提交，校验源码归档和补丁哈希，加入 `PS_CreateProcess` 的 CreationFlags 参数，构建 x64/x86 Debug/Release 库并恢复依赖。产物位于 `Source/OutDir/MleLocal4`；不要求另一个 MLE 工作区或预先保存的包。正式分发前需发布包含该入口的 MLE 版本并更新依赖。
+正式 MLE 1.0.13-beta 的 `Shell_LocateItem` 仍有固定 `MAX_PATH` 数组及越界风险。按用户要求，PIDL 修复只保留在本地 `E:\KNSoft\KNSoft.MakeLifeEasier\Source\KNSoft.MakeLifeEasier\Shell\Shell.c`，不 commit、不 push，也没有替换 NuGet 包。使用正式依赖的 Run Locate 暂不应接收长路径；完整支持需要后续发布该 MLE 修复并更新依赖。本地修复的验证与正式包验证分别记录。
+
+## 2026-10-13 依赖与长路径验证
+
+在同一专用 Windows 11 x64 VM `28000.2956` 的真实 RDP Session 2 中验证；`LongPathsEnabled=0`，未改长路径策略。证据位于 `Source/OutDir/WuaLongPath-20261013`，本轮检查点 ID 为 `adab6bc4-c3f0-466c-9aae-5f1126dc91da`。
+
+- 正式 NuGet 依赖：x64、x86 各 24 项通过，覆盖带 Unicode 和空格的普通 DOS、扩展 DOS、相对长路径；独立读取文本字节、解码 PNG，并核对回收站新增 `$I` 完整原路径及配对 `$R` 内容。
+- 本地 MLE 修复版：x64、x86 各 33 项通过，另核对短、长、扩展及调用方相对路径的 Explorer 实际选择，以及目录、尾分隔符、驱动器根和缺失文件。选择按卷序列号／文件 ID 比较，兼容 Explorer 返回 8.3 名称；目标在打开目录前准备，避免复用旧选中状态。PS5 尾分隔符交付由独立 argv 程序核对。
+- 两种架构的真实 `Utils/Process.c` 对短路径和 383 字符长路径返回相同产品名。最终 Run Restrict 接受普通 DOS 的 401 字符 Program，实际子进程路径和命令行已规范化为扩展路径。
+
+最终整套 solution 的 x64/x86 Debug/Release Rebuild 和代码分析均成功：WUA 自身 0 警告，NDK 头文件每配置 9 条诊断，其他警告及错误为 0；43 个编译输入前后哈希一致。部署、调用方及 Worker 的二进制路径、哈希、SID、Session 和令牌信息分别核对。正式包未替换为本地库。
+
+本轮仍有以下边界，未把 API 成功或测试超时当作应用成功：
+
+- Run Restrict 的短、长路径在此 runner 中均出现 `0xc0000142` 应用初始化错误；已验证创建 API 和实际子进程，未宣称目标程序初始化成功。Run Elevate 短路径的实际文件写入和退出成功；长 Program 在 45 秒内未取得返回及可靠的写入证据，原因尚未确认。
+- EXE 部署到超过 260 字符的路径时，两种架构的真实 Worker 都能启动，GDI 图片解码成功，但 WGC 返回 `0x8001FFFF`。仅增加 `longPathAware=true` 的同代码对照没有改善，因此没有改生产 manifest 或系统策略；目前应将 EXE 放在短路径目录，长 OutFile 不受这个部署问题影响。
+- Explorer 已打开的长目录没有列出随后新建的文件，Locate 返回成功但未实际选中；原生文件读取、目录枚举和截图证实这一现象，具体原因尚未确认。继续以 Inspect 核对实际界面状态。
+
+最终原生枚举、实际字节读取和 SHA-256 核对共 453 个文件／48 张 PNG，其中 71 个文件路径超过 260 字符；二次清单一致。记录见证据目录的 `evidence-final-collected.json` 和对应 bundle 的 `index.json`。VM 已恢复到本轮开始前状态并关机，只删除本轮检查点，原有两个检查点、磁盘完整链及网卡均核对保留；仅删除本轮新建的主机 DPAPI 凭据。清理结果及中间失败记录保留在 `control`。
+
+UNC 转换保留，但本轮未进行网络共享实测。全部 GUI 操作只发生在 VM；未操作主机光标键盘、未读取主机密码文件、未休眠本机。
 
 ## 2026-10-08 虚拟机验证
 

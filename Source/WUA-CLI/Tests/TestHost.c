@@ -223,7 +223,7 @@ WriteReport(
     {
         goto Exit;
     }
-    Hr = Err_NtStatusToHr(IO_CreateWin32File(&File, State->Temporary, NULL, FILE_WRITE_DATA | DELETE | SYNCHRONIZE,
+    Hr = Err_NtStatusToHr(IO_CreateWin32File(&File, State->Temporary, FILE_WRITE_DATA | DELETE | SYNCHRONIZE,
                                                   FILE_SHARE_READ, FILE_OVERWRITE_IF,
                                                   FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT));
     if (FAILED(Hr))
@@ -239,7 +239,7 @@ WriteReport(
     {
         goto Exit;
     }
-    Hr = Err_NtStatusToHr(NT_Win32PathToNtPath(State->Report, NULL, &Path));
+    Hr = Err_NtStatusToHr(NT_Win32PathToNtPath(State->Report, &Path));
     if (FAILED(Hr))
     {
         goto Exit;
