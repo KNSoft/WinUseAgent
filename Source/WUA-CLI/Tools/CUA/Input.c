@@ -111,21 +111,25 @@ ImagePoint(
     LONG LocalX = CuaNumber(Parameters, X, -1), LocalY = CuaNumber(Parameters, Y, -1);
     if (LocalX < 0 || LocalY < 0 || (ULONG)LocalX >= Frame->Width || (ULONG)LocalY >= Frame->Height)
     {
-        return CuaFail(Command, E_INVALIDARG, L"Supply X/Y within the target screenshot.");
+        WCHAR Message[192];
+        Str_PrintfW(Message, L"%ls/%ls must be within 0..%lu x 0..%lu (Handle=%ls screenshot).",
+                    CuaParameterInfo[X].CliName, CuaParameterInfo[Y].CliName, Frame->Width - 1, Frame->Height - 1,
+                    CuaString(Parameters, CuaParamHandle, L"0"));
+        return CuaFail(Command, E_INVALIDARG, Message);
     }
     Point->x = Frame->ScreenBounds.left + LocalX;
     Point->y = Frame->ScreenBounds.top + LocalY;
     return S_OK;
 }
 
-static
 HRESULT
-ParseRuntimeId(
+CuaParseRuntimeId(
     _Inout_ CUA_COMMAND* Command,
+    _In_ CUA_PARAMETER Parameter,
     _Out_writes_to_(WUA_UIA_MAX_RUNTIME_ID, *Count) LONG* RuntimeId,
     _Out_ PULONG Count)
 {
-    PCWSTR Part = CuaString(&Command->Request->Parameters, CuaParamRuntimeId, L"");
+    PCWSTR Part = CuaString(&Command->Request->Parameters, Parameter, L"");
     *Count = 0;
     while (*Part != UNICODE_NULL && *Count < WUA_UIA_MAX_RUNTIME_ID)
     {
@@ -151,7 +155,8 @@ ParseRuntimeId(
         }
         Part = End + 1;
     }
-    return CuaFail(Command, E_INVALIDARG, L"RuntimeId must contain comma-separated signed 32-bit integers.");
+    return CuaFail(Command, E_INVALIDARG, L"RuntimeId must be the runtime_id string from Inspect "
+                                          L"(comma-separated signed 32-bit integers).");
 }
 
 static
@@ -412,13 +417,13 @@ CuaAction(
             goto Exit;
         }
     }
-    if (Semantic != FALSE)
+    if (Semantic != FALSE || Method == CuaMethodElementClick)
     {
         if (Window.Handle == NULL)
         {
             return CuaFail(Command, E_INVALIDARG, L"Element requires a window Handle.");
         }
-        Hr = ParseRuntimeId(Command, RuntimeId, &RuntimeIdCount);
+        Hr = CuaParseRuntimeId(Command, CuaParamRuntimeId, RuntimeId, &RuntimeIdCount);
         if (FAILED(Hr))
         {
             goto Exit;
@@ -437,7 +442,7 @@ CuaAction(
                                : Method == CuaMethodToggle   ? UiaActionToggle
                                                              : UiaActionSelect;
         Hr = UiaAct(Command->Server->Uia, Window.Handle, RuntimeId, RuntimeIdCount, Operation, Text,
-            WUA_UIA_DEFAULT_TIMEOUT_MS);
+            WUA_UIA_DEFAULT_TIMEOUT_MS, NULL);
         if (FAILED(Hr))
         {
             CuaFail(Command, Hr, L"The UIA action failed or timed out; inspect before retrying.");
@@ -447,14 +452,14 @@ CuaAction(
     if (Window.Handle != NULL)
     {
         LOGICAL RequireForeground = Method != CuaMethodClick && Method != CuaMethodDoubleClick &&
-                                    Method != CuaMethodDown;
+                                    Method != CuaMethodDown && Method != CuaMethodElementClick;
         Hr = CuaPrepareWindow(Command, &Window, RequireForeground);
         if (FAILED(Hr))
         {
             goto Exit;
         }
     }
-    if (Mouse != FALSE)
+    if (Mouse != FALSE || Method == CuaMethodElementClick)
     {
         POINT Point, End;
         Hr = MeasureFrame(Window.Handle, &Frame);
@@ -462,7 +467,20 @@ CuaAction(
         {
             goto Exit;
         }
-        Hr = ImagePoint(Command, CuaParamX, CuaParamY, &Frame, &Point);
+        if (Method == CuaMethodElementClick)
+        {
+            Hr = UiaAct(Command->Server->Uia, Window.Handle, RuntimeId, RuntimeIdCount, UiaActionClickPoint, L"",
+                        WUA_UIA_DEFAULT_TIMEOUT_MS, &Point);
+            if (FAILED(Hr))
+            {
+                CuaFail(Command, Hr, L"No verified visible point for this runtime_id. Inspect again; "
+                                      L"for an offscreen item with patterns.select, use Element Select.");
+                goto Exit;
+            }
+        } else
+        {
+            Hr = ImagePoint(Command, CuaParamX, CuaParamY, &Frame, &Point);
+        }
         if (FAILED(Hr))
         {
             goto Exit;

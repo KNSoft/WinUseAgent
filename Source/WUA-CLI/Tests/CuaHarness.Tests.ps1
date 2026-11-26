@@ -327,6 +327,20 @@ try {
     Assert-ImageCoordinates $observed 'Full-window'
 
     $button = Find-Element $observed 'Increment counter'
+    $filtered = & $Executable CUA Inspect "Handle=$script:windowHandle" "Role=$($button.role)" `
+        NameContains=cOuNtEr OnlyInteractive=true MaxDepth=32 MaxNodes=512 | ConvertFrom-Json
+    Assert-Condition ($filtered.ok -and $filtered.result.elements.Count -eq 1 -and
+        $filtered.result.elements[0].runtime_id -eq $button.runtime_id -and
+        $filtered.result.elements[0].PSObject.Properties.Name -notcontains 'parent') 'Public filters return the matching actionable button without a dangling parent'
+    $rootOnly = & $Executable CUA Inspect "Handle=$script:windowHandle" MaxDepth=0 | ConvertFrom-Json
+    Assert-Condition ($rootOnly.ok -and $rootOnly.result.elements.Count -eq 1 -and
+        $rootOnly.result.uia_truncation_reason -eq 'max_depth' -and $rootOnly.result.uia_reached_depth -eq 0 -and
+        $rootOnly.result.uia_max_depth -eq 0) 'Depth zero visits only the root and reports the limiting budget'
+    $subtree = & $Executable CUA Inspect "Handle=$script:windowHandle" "Root=$($button.runtime_id)" MaxDepth=0 | ConvertFrom-Json
+    Assert-Condition ($subtree.ok -and $subtree.result.elements[0].runtime_id -eq $button.runtime_id) 'Root resumes at the requested live UIA element'
+    $badPoint = Invoke-Cua click @{handle=$script:windowHandle; x=$observed.geometry.width; y=0} -AllowError
+    Assert-Condition (-not $badPoint.ok -and $badPoint.details.Contains("0..$($observed.geometry.width - 1)") -and
+        $badPoint.result.geometry.width -eq $observed.geometry.width -and (Read-Fixture).clicks -eq 0) 'A rejected point gives the actual coordinate range and a fresh observation'
     $clickParams = @{ handle = $script:windowHandle; x = $button.point_image_px.x; y = $button.point_image_px.y }
     $null = Invoke-Cua click $clickParams
     $null = Wait-Fixture { param($state) $state.clicks -eq 1 } 'Full-window UIA point clicks without coordinate arithmetic'
@@ -354,13 +368,14 @@ try {
     Assert-Condition ($edit.Count -eq 1) 'Edit control has a stable automation ID'
     $null = Invoke-Cua set_value @{ handle = $script:windowHandle; runtime_id = $edit[0].runtime_id; text = 'Semantic value' }
     $null = Wait-Fixture { param($state) $state.text -eq 'Semantic value' } 'UIA SetValue updates the edit control'
-    $null = Invoke-Cua click @{ handle = $script:windowHandle; x = $edit[0].point_image_px.x; y = $edit[0].point_image_px.y }
+    $null = Invoke-Cua element_click @{ handle = $script:windowHandle; runtime_id = $edit[0].runtime_id }
     $observed = Observe-Fixture $false
     $null = Invoke-Cua keys @{ handle = $script:windowHandle; keys = @('CTRL', 'A') }
     [WuaOleClipboardFixture]::Seed('WUA original clipboard 中文')
     $typed = 'CUA 中文 ' + [char]::ConvertFromUtf32(0x1F642)
     $paste = Invoke-Cua type @{ handle = $script:windowHandle; method = 'paste'; text = $typed }
     $null = Wait-Fixture { param($state) $state.text -eq $typed } 'Pasting preserves Chinese text and a surrogate pair'
+    Assert-Condition ($paste.result.focused_control_text -eq $typed) 'Focused UIA text agrees with the actual edit contents'
     Assert-Condition (-not ($paste.result.PSObject.Properties.Name -contains 'clipboard_error')) 'Live OLE restoration reports no failure'
     Assert-Condition ([WuaOleClipboardFixture]::Verify('WUA original clipboard 中文')) 'Retaining a live OLE source restores its Unicode text and binary format'
     [WuaOleClipboardFixture]::Stop()
@@ -408,6 +423,9 @@ try {
     $null = Invoke-Cua click $point
     $null = Wait-Fixture { param($value) $value.clicks -eq ($beforeClicks + 1) } 'Window-relative coordinates remain correct after translation'
     $beforeClicks++
+    $null = Invoke-Cua element_click @{handle=$script:windowHandle; runtime_id=$button.runtime_id}
+    $beforeClicks++
+    $null = Wait-Fixture { param($value) $value.clicks -eq $beforeClicks } 'Element Click resolves the point after the fixture has moved'
     Set-FixtureBounds $state $originalBounds.left $originalBounds.top $width $height
 
     $secondReport = Join-Path $ArtifactDirectory 'occluder.json'
@@ -450,6 +468,8 @@ try {
     $button = Find-Element $observed 'Increment counter'
     $blocked = Invoke-Cua click @{ handle = $script:windowHandle; x = $button.point_image_px.x; y = $button.point_image_px.y } -AllowError
     Assert-Condition (-not $blocked.ok -and $blocked.hresult -lt 0) 'A topmost occluder prevents clicking through a WGC image'
+    $blocked = Invoke-Cua element_click @{handle=$script:windowHandle; runtime_id=$button.runtime_id} -AllowError
+    Assert-Condition (-not $blocked.ok -and $blocked.result.geometry.width -gt 0) 'Element Click also rejects the occluder and returns an observation'
     Assert-Condition ((Read-Fixture).clicks -eq $beforeClicks) 'Obstructed action sends no click to the target'
     Assert-Condition ((Get-Content -LiteralPath $secondReport -Raw -Encoding UTF8 | ConvertFrom-Json).clicks -eq 0) 'Obstructed action sends no click to the occluder'
     $null = Invoke-Cua click @{ handle = '0'; x = $desktopButton.point_image_px.x; y = $desktopButton.point_image_px.y }
@@ -506,7 +526,8 @@ try {
         Assert-Condition ($afterInvalid.clicks -eq $beforeInvalid.clicks -and $afterInvalid.scroll_clicks -eq $beforeInvalid.scroll_clicks -and $afterInvalid.text -eq $beforeInvalid.text) 'Invalid typed requests leave the fixture unchanged'
     }
     $small = (Invoke-Cua inspect @{ handle = $script:windowHandle; backend = $Backend; uia = $true; max_nodes = 2 }).result
-    Assert-Condition ($small.elements.Count -le 2 -and $small.uia_truncated -and $small.uia_state -eq 'truncated') 'UIA node budget is global and reports truncation'
+    Assert-Condition ($small.elements.Count -le 2 -and $small.uia_truncated -and $small.uia_state -eq 'truncated' -and
+        $small.uia_truncation_reason -eq 'max_nodes' -and $small.uia_max_nodes -eq 2) 'UIA node budget is global and reports truncation'
 
     $observed = Observe-Fixture
     $scroll = Find-Element $observed 'Scroll area'

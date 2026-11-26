@@ -70,7 +70,7 @@ TestRpcMain(
         DEF_PARAMETER_ENTRY(TimeoutMs, IntU32, FALSE),
         DEF_PARAMETER_ENTRY(Identity, String, FALSE)
     };
-    WUA_COMMAND Command = { Parameters, ARRAYSIZE(Parameters), NULL };
+    WUA_COMMAND Command = { Parameters, ARRAYSIZE(Parameters) };
     HANDLE Token = NULL, Previous = NULL;
     PBYTE Request = NULL, Reply = NULL;
     ULONG RequestLength = 0, ReplyLength = 0, Offset = 0, Written;

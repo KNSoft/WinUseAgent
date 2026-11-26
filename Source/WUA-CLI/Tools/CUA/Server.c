@@ -312,34 +312,33 @@ CuaHitTarget(
 
 LOGICAL
 CuaElementPoint(
-    _In_ const UIA_ELEMENT* Element,
-    _In_ const RECT* FrameBounds,
-    _In_reads_(Count) const RECT* Displays,
-    _In_ ULONG Count,
+    _In_ const RECT* Bounds,
+    _In_opt_ const POINT* Clickable,
+    _In_ const CAPTURED_FRAME* Frame,
     _Out_ POINT* Point)
 {
     RECT InFrame;
     LONGLONG LargestArea = 0;
     RtlZeroMemory(Point, sizeof(*Point));
-    if (Element->BoundsValid == FALSE || !IntersectRect(&InFrame, &Element->Bounds, FrameBounds))
+    if (IntersectRect(&InFrame, Bounds, &Frame->ScreenBounds) == FALSE)
     {
         return FALSE;
     }
-    if (Element->ClickablePointValid && PtInRect(&InFrame, Element->ClickablePoint))
+    if (Clickable != NULL && PtInRect(&InFrame, *Clickable))
     {
-        for (ULONG Index = 0; Index < Count; ++Index)
+        for (ULONG Index = 0; Index < Frame->MonitorCount; ++Index)
         {
-            if (PtInRect(&Displays[Index], Element->ClickablePoint))
+            if (PtInRect(&Frame->Monitors[Index], *Clickable))
             {
-                *Point = Element->ClickablePoint;
+                *Point = *Clickable;
                 return TRUE;
             }
         }
     }
-    for (ULONG Index = 0; Index < Count; ++Index)
+    for (ULONG Index = 0; Index < Frame->MonitorCount; ++Index)
     {
         RECT Visible;
-        if (!IntersectRect(&Visible, &InFrame, &Displays[Index]))
+        if (!IntersectRect(&Visible, &InFrame, &Frame->Monitors[Index]))
         {
             continue;
         }
@@ -429,6 +428,8 @@ CuaBuildWindowInfo(
     IJsonObject* Object = NULL;
     IJsonValueStatics* Factory = Command->Factory;
     PUNICODE_STRING Path = NULL;
+    PCWSTR ProcessFilter = CuaString(&Command->Request->Parameters, CuaParamProcess, L"");
+    LOGICAL Matches = *ProcessFilter == UNICODE_NULL;
     HANDLE Process = NULL;
     WCHAR Text[1024];
     RECT Bounds;
@@ -474,6 +475,15 @@ CuaBuildWindowInfo(
             Status = NtQueryInformationProcess(Process, ProcessImageFileNameWin32, Path, Length, NULL);
             if (NT_SUCCESS(Status))
             {
+                if (Matches == FALSE)
+                {
+                    Matches = Str_EqualIW(PathFindFileNameW(Path->Buffer), ProcessFilter);
+                    if (Matches == FALSE)
+                    {
+                        Hr = S_FALSE;
+                        goto Exit;
+                    }
+                }
                 Hr = Data_JsonObjectSetString(Factory, Object, L"process_path", Path->Buffer,
                                                    Path->Length / sizeof(WCHAR));
                 if (FAILED(Hr))
@@ -490,6 +500,11 @@ CuaBuildWindowInfo(
                 }
             }
         }
+    }
+    if (Matches == FALSE)
+    {
+        Hr = S_FALSE;
+        goto Exit;
     }
     Text[0] = 0;
     UI_GetWindowTextW(Window->Handle, Text);
@@ -722,8 +737,8 @@ CuaAfterAction(
     Options.Backend = CaptureBackendWgc;
     Options.Uia = TRUE;
     Options.UiaOptions.TimeoutMs = WUA_UIA_DEFAULT_TIMEOUT_MS;
-    Options.UiaOptions.MaxNodes = 256;
-    Options.UiaOptions.MaxDepth = 12;
+    Options.UiaOptions.MaxNodes = WUA_UIA_DEFAULT_NODES;
+    Options.UiaOptions.MaxDepth = WUA_UIA_DEFAULT_DEPTH;
     RtlZeroMemory(&Command->Error, sizeof(Command->Error));
     PS_DelayExec(50);
     Observed = CuaObserve(Command, &Options);

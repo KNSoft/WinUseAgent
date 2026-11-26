@@ -8,6 +8,8 @@
 
 ## Inspect
 
+MCP 客户端可直接调用 `cua_inspect`，例如参数 `{"handle":"00010234","max_depth":32,"name_contains":"搜索","screenshot":true}`。截图在 `content` 的 `image` 块；观察 JSON 在 `text` 块。CLI 用 `WUA-CLI.exe Help CUA Inspect` 查参数。下文的 Session 指 **Windows 子登录会话**。
+
 ### 桌面并保存截图
 
 ```powershell
@@ -403,6 +405,20 @@ WUA-CLI.exe CUA Element Operation=Select Handle=00010234 "RuntimeId=42,66000,5" 
 {"ok": true, "result": {"elements": [{"name": "项目 A", "runtime_id": "42,66000,5", "patterns": {"select": true}}]}}
 ```
 
+### 菜谱：滚出视口的树项，以及只知道元素 ID 的点击
+
+```powershell
+WUA-CLI.exe CUA Inspect Handle=00010234 "NameContains=飞书"
+```
+
+若返回 `{"name":"飞书","runtime_id":"42,66000,5","point_unavailable_reason":"offscreen","patterns":{"select":true}}`，不需要滚轮，也不要猜坐标：
+
+```powershell
+WUA-CLI.exe CUA Element Operation=Select Handle=00010234 "RuntimeId=42,66000,5"
+```
+
+检查返回的新观察；控件可能已将选中项滚入视区。若任务需要物理点击可见项，用 `Element Operation=Click Handle=00010234 "RuntimeId=42,66000,5"`。若找不到项，先看 `uia_truncation_reason`：深度不足增大 `MaxDepth`，节点不足可用同一 Handle 和 `Root=<树的runtime_id>` 缩小范围。
+
 ## Session
 
 ### CreateChild
@@ -416,6 +432,34 @@ WUA-CLI.exe CUA Session CreateChild Width=1600 Height=900 Show=false
 ```json
 {"ok": true, "result": {"id": 7}}
 ```
+
+### 菜谱：提权后创建子桌面
+
+由用户打开管理员 PowerShell，在其中执行上面的 CreateChild 并读取 `result.id`。也可以只为这一条命令请求 UAC：
+
+```powershell
+WUA-CLI.exe Run Elevate Program=C:\Tools\WUA-CLI.exe -- CUA Session CreateChild Width=1600 Height=900
+WUA-CLI.exe CUA Session List
+```
+
+Elevate 成功只说明已提交启动；原终端不会收到子进程的 JSON。等待登录，在 List 里确认 `owned:true`、`state:"ready"` 后再用其 `id`。权限由创建子桌面的父 Worker 决定；若已有普通权限的 Worker，要在确认没有在用的子桌面后重启它。CreateChild 不会自动更改机器配置。
+
+### 菜谱：在子桌面启动 Chrome 并导航
+
+以下假设已在子桌面安装 Chrome。每一步都沿用实际返回的 `Session`，每个新窗口的 Handle 和 RuntimeId 都重新从观察复制：
+
+```powershell
+WUA-CLI.exe CUA Keys Session=7 Keys=WIN+R
+WUA-CLI.exe CUA Inspect Session=7
+# 在“运行”对话框的窗口观察中找编辑框和“确定”按钮
+WUA-CLI.exe CUA Inspect Session=7 Handle=<run-hwnd> OnlyInteractive=true
+WUA-CLI.exe CUA Element Operation=SetValue Session=7 Handle=<run-hwnd> RuntimeId=<edit-id> "Text=chrome.exe --new-window https://example.org/"
+WUA-CLI.exe CUA Element Operation=Invoke Session=7 Handle=<run-hwnd> RuntimeId=<ok-id>
+WUA-CLI.exe CUA Inspect Session=7 Process=chrome.exe
+WUA-CLI.exe CUA Inspect Session=7 Handle=<chrome-hwnd> MaxDepth=32
+```
+
+最后检查观察里的 `url` / `page_title`；提供程序不给这两项时用窗口内容或截图确认。如果“确定”没有 Invoke，改用 `Element Operation=Click`。输入法可能消费 ENTER，不要把发键成功当成对话框已经关闭。
 
 ### List
 

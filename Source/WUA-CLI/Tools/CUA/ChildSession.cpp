@@ -1048,6 +1048,18 @@ CuaSessionCreateChild(
     {
         return Failure(E_INVALIDARG, Detail, L"Use width 640..7680 and height 480..4320.");
     }
+    // The parent Worker creates the child process, not the CLI/MCP client.
+    NTSTATUS Admin = PS_IsCurrentAdminToken();
+    if (Admin == STATUS_ACCESS_DENIED || Admin == STATUS_NOT_ALL_ASSIGNED)
+    {
+        return Failure(HRESULT_FROM_WIN32(ERROR_ELEVATION_REQUIRED), Detail,
+                       L"CreateChild requires an elevated parent Worker. Start WUA-CLI elevated "
+                       L"(e.g. via Run Elevate); an already running non-elevated Worker must be restarted.");
+    }
+    if (!NT_SUCCESS(Admin))
+    {
+        return Failure(Err_NtStatusToHr(Admin), Detail, L"Unable to check the parent Worker's token.");
+    }
     RtlAcquireSRWLockExclusive(&Manager->Lock);
     RemoveEndedChildren(Manager);
     for (PLIST_ENTRY Entry = Manager->Children.Flink; Entry != &Manager->Children; Entry = Entry->Flink)

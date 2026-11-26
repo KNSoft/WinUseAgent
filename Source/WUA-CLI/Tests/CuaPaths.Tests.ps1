@@ -1,4 +1,4 @@
-﻿# Run in a disposable VM's interactive session. TestLocate requires the locally fixed MLE build.
+﻿# Run in a disposable VM's interactive session. Long Locate cases require a fixed MLE build and its guard removed.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,

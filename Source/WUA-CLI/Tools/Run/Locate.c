@@ -36,6 +36,12 @@ CuaLocate(
     {
         return CuaFail(Command, E_INVALIDARG, L"Path is required.");
     }
+    // The released MLE 1.0.13-beta Locate helper uses a MAX_PATH buffer.
+    if (wcslen(Request.Path) >= MAX_PATH)
+    {
+        return CuaFail(Command, HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE),
+                       L"Locate requires a resolved path shorter than 260 characters with this MLE version.");
+    }
     Hr = Err_NtStatusToHr(PS_CreateThread(NtCurrentProcess(), FALSE, LocateThread, &Request, &Thread, NULL));
     if (FAILED(Hr))
     {

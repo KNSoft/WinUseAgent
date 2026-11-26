@@ -6,7 +6,8 @@
 interface CuaRpc
 {
     const unsigned long CUA_RPC_MAX_REQUEST_BYTES = 1048576;
-    const unsigned long CUA_RPC_MAX_REPLY_BYTES = 4194304;
+    // Up to 8 MiB PNG (base64) plus the bounded window/UIA observation.
+    const unsigned long CUA_RPC_MAX_REPLY_BYTES = 16777216;
 
     typedef [range(0, CUA_RPC_MAX_REPLY_BYTES)] unsigned long ReplySize;
     long Execute(

@@ -1,14 +1,5 @@
 ﻿#include "pch.h"
 
-static PWSTR File;
-
-static WUA_COMMAND_PARAMETER Parameters[] = {
-    DEF_PARAMETER_ENTRY(File, String, TRUE)
-};
-
-static WUA_COMMAND_FN Command;
-WUA_COMMAND Text_Inspect = { Parameters, ARRAYSIZE(Parameters), &Command };
-
 static
 _Ret_maybenull_
 PCWSTR
@@ -69,11 +60,10 @@ ByteOrderMark(
     return NULL;
 }
 
-static
-_Function_class_(WUA_COMMAND_FN)
 _Ret_maybenull_
 IJsonObject*
-Command(VOID)
+TextInspect(
+    _In_ PCWSTR File)
 {
     const BYTE* Data;
     BYTE PreviousByte;

@@ -1,5 +1,5 @@
 ﻿#include "pch.h"
-#include "Uia.h"
+#include "Server.h"
 #include <uiautomation.h>
 
 typedef struct _UIA_REQUEST
@@ -10,9 +10,9 @@ typedef struct _UIA_REQUEST
     DWORD Process, Thread;
     UIA_OPTIONS Options;
     ULONGLONG Start;
-    ULONG Operation, RuntimeIdCount;
-    LONG RuntimeId[WUA_UIA_MAX_RUNTIME_ID];
+    ULONG Operation;
     PWSTR Value;
+    POINT Point;
     UIA_OBSERVATION Observation;
 } UIA_REQUEST;
 
@@ -134,18 +134,21 @@ RuntimeId(
 }
 
 static
-VOID
-CachedString(
+LOGICAL
+ReadStringProperty(
     _In_ IUIAutomationElement* Element,
     _In_ PROPERTYID Property,
+    _In_ LOGICAL Cached,
     _Out_writes_z_(Capacity) PWSTR Text,
     _In_ ULONG Capacity)
 {
     VARIANT Value;
+    LOGICAL Read = FALSE;
     Text[0] = UNICODE_NULL;
     VariantInit(&Value);
-    if (SUCCEEDED(Element->lpVtbl->GetCachedPropertyValue(Element, Property, &Value)) &&
-        Value.vt == VT_BSTR && Value.bstrVal != NULL)
+    HRESULT Hr = Cached != FALSE ? Element->lpVtbl->GetCachedPropertyValue(Element, Property, &Value) :
+                                   Element->lpVtbl->GetCurrentPropertyValue(Element, Property, &Value);
+    if (SUCCEEDED(Hr) && Value.vt == VT_BSTR && Value.bstrVal != NULL)
     {
         ULONG Size = SysStringLen(Value.bstrVal), Length = min(Size, Capacity - 1);
         if (Length != 0 && Length < Size && IS_HIGH_SURROGATE(Value.bstrVal[Length - 1]) != FALSE &&
@@ -155,8 +158,10 @@ CachedString(
         }
         RtlCopyMemory(Text, Value.bstrVal, Length * sizeof(WCHAR));
         Text[Length] = UNICODE_NULL;
+        Read = TRUE;
     }
     VariantClear(&Value);
+    return Read;
 }
 
 static
@@ -229,6 +234,24 @@ typedef struct _UIA_TRAVERSAL
 } UIA_TRAVERSAL;
 
 static
+LOGICAL
+BudgetReached(
+    _Inout_ UIA_TRAVERSAL* Traversal)
+{
+    if (Time_StopWatchStop(Traversal->Start, 1000) >= Traversal->Options->TimeoutMs)
+    {
+        Traversal->Observation->TruncationReason = L"timeout";
+    } else if (Traversal->Observation->Count >= Traversal->Capacity)
+    {
+        Traversal->Observation->TruncationReason = L"max_nodes";
+    } else
+    {
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
 VOID
 Visit(
     _Inout_ UIA_TRAVERSAL* Traversal,
@@ -242,24 +265,33 @@ Visit(
     IUIAutomationElement* Next = NULL;
     HRESULT Hr;
     LONG Index;
-    if (Observation->Count >= Traversal->Capacity ||
-        Time_StopWatchStop(Traversal->Start, 1000) >= Traversal->Options->TimeoutMs)
+    if (BudgetReached(Traversal))
     {
-        Observation->Truncated = TRUE;
         return;
     }
+    Observation->ReachedDepth = max(Depth, Observation->ReachedDepth);
     Index = Observation->Count++;
     Item = &Observation->Elements[Index];
     RtlZeroMemory(Item, sizeof(*Item));
     Item->ParentIndex = Parent;
     Item->RuntimeIdCount = RuntimeId(Element, Item->RuntimeId);
     Item->Password = CachedBool(Element, UIA_IsPasswordPropertyId, TRUE);
-    CachedString(Element, UIA_NamePropertyId, Item->Name, ARRAYSIZE(Item->Name));
-    CachedString(Element, UIA_LocalizedControlTypePropertyId, Item->Role, ARRAYSIZE(Item->Role));
-    CachedString(Element, UIA_AutomationIdPropertyId, Item->AutomationId, ARRAYSIZE(Item->AutomationId));
+    ReadStringProperty(Element, UIA_NamePropertyId, TRUE, Item->Name, ARRAYSIZE(Item->Name));
+    ReadStringProperty(Element, UIA_LocalizedControlTypePropertyId, TRUE, Item->Role, ARRAYSIZE(Item->Role));
+    ReadStringProperty(Element, UIA_AutomationIdPropertyId, TRUE, Item->AutomationId, ARRAYSIZE(Item->AutomationId));
     Item->Enabled = CachedBool(Element, UIA_IsEnabledPropertyId, FALSE);
     Item->Offscreen = CachedBool(Element, UIA_IsOffscreenPropertyId, TRUE);
     Item->Focused = CachedBool(Element, UIA_HasKeyboardFocusPropertyId, FALSE);
+    Item->Focusable = CachedBool(Element, UIA_IsKeyboardFocusablePropertyId, FALSE);
+    CONTROLTYPEID ControlType;
+    if (SUCCEEDED(Element->lpVtbl->get_CachedControlType(Element, &ControlType)) &&
+        ControlType == UIA_DocumentControlTypeId)
+    {
+        WCHAR Framework[32];
+        ReadStringProperty(Element, UIA_FrameworkIdPropertyId, TRUE, Framework, ARRAYSIZE(Framework));
+        Item->WebDocument = _wcsicmp(Framework, L"Chrome") == 0 || _wcsicmp(Framework, L"MicrosoftEdge") == 0 ||
+                            _wcsicmp(Framework, L"Gecko") == 0 || _wcsicmp(Framework, L"Firefox") == 0;
+    }
     Item->BoundsValid = SUCCEEDED(Element->lpVtbl->get_CachedBoundingRectangle(Element, &Item->Bounds));
     if (CachedBool(Element, UIA_IsInvokePatternAvailablePropertyId, FALSE) != FALSE)
     {
@@ -279,12 +311,20 @@ Visit(
     }
     if (Item->Password == FALSE && Time_StopWatchStop(Traversal->Start, 1000) < Traversal->Options->TimeoutMs)
     {
-        CHAR Text[2049] = { 0 };
-        ULONG Length = Util_UIA_GetText(Element, Text, ARRAYSIZE(Text)), Written = 0;
-        if (Length != 0 && NT_SUCCESS(RtlUTF8ToUnicodeN(Item->Text, sizeof(Item->Text) - sizeof(WCHAR), &Written, Text,
-            Length)))
+        // Do not even request provider values for password controls.
+        Item->TextIsValue = ReadStringProperty(Element, UIA_ValueValuePropertyId, FALSE,
+                                               Item->Text, ARRAYSIZE(Item->Text)) ||
+                            ReadStringProperty(Element, UIA_LegacyIAccessibleValuePropertyId, FALSE,
+                                               Item->Text, ARRAYSIZE(Item->Text));
+        if (Item->TextIsValue == FALSE)
         {
-            Item->Text[Written / sizeof(WCHAR)] = UNICODE_NULL;
+            CHAR Text[2049];
+            ULONG Length = Util_UIA_GetText(Element, Text, ARRAYSIZE(Text)), Written = 0;
+            if (Length != 0 && NT_SUCCESS(RtlUTF8ToUnicodeN(Item->Text, sizeof(Item->Text) - sizeof(WCHAR),
+                                                             &Written, Text, Length)))
+            {
+                Item->Text[Written / sizeof(WCHAR)] = UNICODE_NULL;
+            }
         }
     }
     if (Item->Enabled != FALSE && Item->Offscreen == FALSE &&
@@ -296,7 +336,7 @@ Visit(
     }
     if (Time_StopWatchStop(Traversal->Start, 1000) >= Traversal->Options->TimeoutMs)
     {
-        Observation->Truncated = TRUE;
+        Observation->TruncationReason = L"timeout";
         goto Exit;
     }
     Hr = Traversal->Walker->lpVtbl->GetFirstChildElementBuildCache(Traversal->Walker, Element, Traversal->Cache,
@@ -304,26 +344,27 @@ Visit(
     if (FAILED(Hr))
     {
         Observation->Status = Hr;
-        Observation->Truncated = TRUE;
+        Observation->TruncationReason = L"uia_error";
         goto Exit;
     }
     if (Child != NULL && Depth >= Traversal->Options->MaxDepth)
     {
-        Observation->Truncated = TRUE;
+        if (Observation->TruncationReason == NULL)
+        {
+            Observation->TruncationReason = L"max_depth";
+        }
         goto Exit;
     }
     while (Child != NULL)
     {
-        if (Observation->Count >= Traversal->Capacity ||
-            Time_StopWatchStop(Traversal->Start, 1000) >= Traversal->Options->TimeoutMs)
+        if (BudgetReached(Traversal))
         {
-            Observation->Truncated = TRUE;
             break;
         }
         Visit(Traversal, Child, Index, Depth + 1);
         if (Time_StopWatchStop(Traversal->Start, 1000) >= Traversal->Options->TimeoutMs)
         {
-            Observation->Truncated = TRUE;
+            Observation->TruncationReason = L"timeout";
             break;
         }
         Hr = Traversal->Walker->lpVtbl->GetNextSiblingElementBuildCache(Traversal->Walker, Child, Traversal->Cache,
@@ -331,7 +372,7 @@ Visit(
         if (FAILED(Hr))
         {
             Observation->Status = Hr;
-            Observation->Truncated = TRUE;
+            Observation->TruncationReason = L"uia_error";
             break;
         }
         Child->lpVtbl->Release(Child);
@@ -351,11 +392,19 @@ Exit:
 
 static
 HRESULT
+FindRuntimeId(
+    _In_ IUIAutomationTreeWalker* Walker,
+    _In_ IUIAutomationElement* Element,
+    _In_ const UIA_REQUEST* Request,
+    _Inout_ PULONG Remaining,
+    _In_ ULONG Depth,
+    _Outptr_ IUIAutomationElement** Found);
+
+static
+HRESULT
 ObserveInThread(
     _In_ IUIAutomation* Automation,
-    _In_ HWND Window,
-    _In_ const UIA_OPTIONS* Options,
-    _In_ ULONGLONG Start,
+    _In_ const UIA_REQUEST* Request,
     _Out_ UIA_OBSERVATION* Observation)
 {
     IUIAutomationCacheRequest* Cache = NULL;
@@ -367,7 +416,8 @@ ObserveInThread(
         UIA_BoundingRectanglePropertyId, UIA_IsEnabledPropertyId,
         UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_HasKeyboardFocusPropertyId,
         UIA_IsInvokePatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
-        UIA_IsTogglePatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId
+        UIA_IsTogglePatternAvailablePropertyId, UIA_IsSelectionItemPatternAvailablePropertyId,
+        UIA_ControlTypePropertyId, UIA_FrameworkIdPropertyId, UIA_IsKeyboardFocusablePropertyId
     };
     HRESULT Hr;
     RtlZeroMemory(Observation, sizeof(*Observation));
@@ -389,7 +439,7 @@ ObserveInThread(
             goto Exit;
         }
     }
-    Hr = Automation->lpVtbl->ElementFromHandleBuildCache(Automation, Window, Cache, &Root);
+    Hr = Automation->lpVtbl->ElementFromHandleBuildCache(Automation, Request->Window, Cache, &Root);
     if (FAILED(Hr))
     {
         goto Exit;
@@ -404,12 +454,30 @@ ObserveInThread(
     {
         goto Exit;
     }
+    if (Request->Options.RuntimeIdCount != 0)
+    {
+        IUIAutomationElement* Subtree = NULL;
+        ULONG Remaining = 4096;
+        Hr = FindRuntimeId(Walker, Root, Request, &Remaining, 0, &Subtree);
+        if (FAILED(Hr))
+        {
+            goto Exit;
+        }
+        Root->lpVtbl->Release(Root);
+        Root = NULL;
+        Hr = Subtree->lpVtbl->BuildUpdatedCache(Subtree, Cache, &Root);
+        Subtree->lpVtbl->Release(Subtree);
+        if (FAILED(Hr))
+        {
+            goto Exit;
+        }
+    }
     Traversal.Walker = Walker;
     Traversal.Cache = Cache;
-    Traversal.Options = Options;
+    Traversal.Options = &Request->Options;
     Traversal.Observation = Observation;
-    Traversal.Capacity = Options->MaxNodes;
-    Traversal.Start = Start;
+    Traversal.Capacity = Request->Options.MaxNodes;
+    Traversal.Start = Request->Start;
     Observation->Elements = (UIA_ELEMENT*)Mem_Alloc(Traversal.Capacity * sizeof(UIA_ELEMENT));
     if (Observation->Elements == NULL)
     {
@@ -454,17 +522,21 @@ FindRuntimeId(
     {
         return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
     }
-    if (*Remaining == 0 || Depth > 64)
+    if (*Remaining == 0)
     {
         return HRESULT_FROM_WIN32(ERROR_MORE_DATA);
     }
     --*Remaining;
-    if (RuntimeId(Element, Id) == Request->RuntimeIdCount &&
-        RtlEqualMemory(Id, Request->RuntimeId, Request->RuntimeIdCount * sizeof(LONG)))
+    if (RuntimeId(Element, Id) == Request->Options.RuntimeIdCount &&
+        RtlEqualMemory(Id, Request->Options.RuntimeId, Request->Options.RuntimeIdCount * sizeof(LONG)))
     {
         Element->lpVtbl->AddRef(Element);
         *Found = Element;
         return S_OK;
+    }
+    if (Depth >= WUA_UIA_MAX_DEPTH)
+    {
+        return UIA_E_ELEMENTNOTAVAILABLE;
     }
     if (Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs)
     {
@@ -511,10 +583,64 @@ Exit:
 
 static
 HRESULT
+ResolveClickPoint(
+    _In_ IUIAutomation* Automation,
+    _In_ IUIAutomationTreeWalker* Walker,
+    _In_ IUIAutomationElement* Element,
+    _Inout_ UIA_REQUEST* Request)
+{
+    CAPTURED_FRAME Frame;
+    RECT Bounds;
+    POINT Clickable;
+    IUIAutomationElement* Hit = NULL;
+    BOOL Offscreen, Available, Same;
+    HRESULT Hr = Element->lpVtbl->get_CurrentIsOffscreen(Element, &Offscreen);
+    if (FAILED(Hr) || Offscreen != FALSE)
+    {
+        return FAILED(Hr) ? Hr : UIA_E_NOCLICKABLEPOINT;
+    }
+    Hr = MeasureFrame(Request->Window, &Frame);
+    if (FAILED(Hr))
+    {
+        return Hr;
+    }
+    Hr = Element->lpVtbl->get_CurrentBoundingRectangle(Element, &Bounds);
+    if (FAILED(Hr))
+    {
+        return Hr;
+    }
+    LOGICAL HasClickable = SUCCEEDED(Element->lpVtbl->GetClickablePoint(Element, &Clickable, &Available)) && Available;
+    if (CuaElementPoint(&Bounds, HasClickable ? &Clickable : NULL, &Frame, &Request->Point) == FALSE)
+    {
+        return UIA_E_NOCLICKABLEPOINT;
+    }
+    // A rectangle center can belong to a sibling even inside the correct HWND.
+    Hr = Automation->lpVtbl->ElementFromPoint(Automation, Request->Point, &Hit);
+    while (SUCCEEDED(Hr) && Hit != NULL)
+    {
+        IUIAutomationElement* Parent = NULL;
+        Hr = Automation->lpVtbl->CompareElements(Automation, Hit, Element, &Same);
+        if (SUCCEEDED(Hr) && Same == FALSE)
+        {
+            Hr = Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs
+                ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : Walker->lpVtbl->GetParentElement(Walker, Hit, &Parent);
+        }
+        Hit->lpVtbl->Release(Hit);
+        if (SUCCEEDED(Hr) && Same)
+        {
+            return S_OK;
+        }
+        Hit = Parent;
+    }
+    return FAILED(Hr) ? Hr : UIA_E_NOCLICKABLEPOINT;
+}
+
+static
+HRESULT
 ActInThread(
     _In_ IUIAutomation* Automation,
     _In_ HWND Window,
-    _In_ const UIA_REQUEST* Request)
+    _Inout_ UIA_REQUEST* Request)
 {
     IUIAutomationElement* Root = NULL;
     IUIAutomationElement* Element = NULL;
@@ -565,6 +691,9 @@ ActInThread(
     }
     switch (Request->Operation)
     {
+        case UiaActionClickPoint:
+            Hr = ResolveClickPoint(Automation, Walker, Element, Request);
+            break;
         case UiaActionInvoke:
             Hr = Element->lpVtbl->GetCurrentPatternAs(Element, UIA_InvokePatternId,
                 &IID_IUIAutomationInvokePattern, (PVOID*)&Pattern);
@@ -748,7 +877,7 @@ UiaThread(
             Hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
         } else if (Request->Operation == 0)
         {
-            Hr = ObserveInThread(Automation, Request->Window, &Request->Options, Request->Start, &Request->Observation);
+            Hr = ObserveInThread(Automation, Request, &Request->Observation);
         } else
         {
             Hr = ActInThread(Automation, Request->Window, Request);
@@ -833,7 +962,7 @@ NewRequest(
     HRESULT Hr;
 
     *Request = NULL;
-    if (Options->MaxNodes == 0 || Options->MaxNodes > 1024 || Options->MaxDepth > 64 ||
+    if (Options->MaxNodes == 0 || Options->MaxNodes > WUA_UIA_MAX_NODES || Options->MaxDepth > WUA_UIA_MAX_DEPTH ||
         Options->TimeoutMs == 0 || Options->TimeoutMs > WUA_UIA_MAX_TIMEOUT_MS)
     {
         return E_INVALIDARG;
@@ -903,15 +1032,16 @@ UiaAct(
     _In_ ULONG RuntimeIdCount,
     _In_ UIA_ACTION Action,
     _In_ PCWSTR Value,
-    _In_ DWORD TimeoutMs)
+    _In_ DWORD TimeoutMs,
+    _Out_opt_ POINT* Point)
 {
-    UIA_OPTIONS Options = { 256, 12, TimeoutMs };
+    UIA_OPTIONS Options = { WUA_UIA_DEFAULT_NODES, WUA_UIA_DEFAULT_DEPTH, TimeoutMs };
     UIA_REQUEST* Request = NULL;
     SIZE_T Length = wcslen(Value);
     HRESULT Hr = E_INVALIDARG;
 
     if (RuntimeIdCount == 0 || RuntimeIdCount > WUA_UIA_MAX_RUNTIME_ID || Length > 16384 ||
-        Action < UiaActionInvoke || Action > UiaActionSelect || (Action != UiaActionSetValue && Length != 0))
+        Action < UiaActionInvoke || Action > UiaActionClickPoint || (Action != UiaActionSetValue && Length != 0))
     {
         goto Exit;
     }
@@ -921,8 +1051,8 @@ UiaAct(
         goto Exit;
     }
     Request->Operation = Action;
-    Request->RuntimeIdCount = RuntimeIdCount;
-    RtlCopyMemory(Request->RuntimeId, RuntimeId, RuntimeIdCount * sizeof(LONG));
+    Request->Options.RuntimeIdCount = RuntimeIdCount;
+    RtlCopyMemory(Request->Options.RuntimeId, RuntimeId, RuntimeIdCount * sizeof(LONG));
     if (Action == UiaActionSetValue)
     {
         Request->Value = (PWSTR)Mem_Alloc((Length + 1) * sizeof(WCHAR));
@@ -937,6 +1067,10 @@ UiaAct(
     if (SUCCEEDED(Hr))
     {
         Hr = Request->Observation.Status;
+        if (SUCCEEDED(Hr) && Point != NULL)
+        {
+            *Point = Request->Point;
+        }
     }
 Exit:
     if (Request != NULL)
@@ -944,45 +1078,6 @@ Exit:
         ReleaseRequest(Request);
     }
     return Hr;
-}
-
-static
-_Success_(return != FALSE)
-LOGICAL
-Util_UIA_GetTextByProperty(
-    _In_ IUIAutomationElement * Element,
-    _In_ PROPERTYID PropertyId,
-    _Out_writes_(BufferCch) PSTR Buffer,
-    _In_ ULONG BufferCch,
-    _Out_ PULONG BytesWritten)
-{
-    VARIANT Variant;
-    ULONG Length, Written;
-    LOGICAL Ret;
-
-    if (BufferCch == 0)
-    {
-        return FALSE;
-    }
-
-    Ret = FALSE;
-    VariantInit(&Variant);
-    if (SUCCEEDED(Element->lpVtbl->GetCurrentPropertyValue(Element, PropertyId, &Variant)) &&
-        Variant.vt == VT_BSTR &&
-        Variant.bstrVal != NULL)
-    {
-        Written = 0;
-        Length = SysStringLen(Variant.bstrVal);
-        if (Length > 0)
-        {
-            RtlUnicodeToUTF8N(Buffer, BufferCch - 1, &Written, Variant.bstrVal, Length * sizeof(WCHAR));
-        }
-        Buffer[Written] = ANSI_NULL;
-        *BytesWritten = Written;
-        Ret = TRUE;
-    }
-    VariantClear(&Variant);
-    return Ret;
 }
 
 static
@@ -1047,15 +1142,6 @@ Util_UIA_GetText(
     if (BufferCch == 0)
     {
         return 0;
-    }
-
-    if (Util_UIA_GetTextByProperty(Element, UIA_ValueValuePropertyId, Buffer, BufferCch, &BytesWritten))
-    {
-        return BytesWritten;
-    }
-    if (Util_UIA_GetTextByProperty(Element, UIA_LegacyIAccessibleValuePropertyId, Buffer, BufferCch, &BytesWritten))
-    {
-        return BytesWritten;
     }
 
     /* Try UIA_TextPatternId */

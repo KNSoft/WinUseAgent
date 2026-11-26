@@ -7,7 +7,7 @@ const CUA_PARAMETER_INFO CuaParameterInfo[CuaParamCount] = {
     { L"backend", L"backend", CuaStringParameter, TRUE },
     { L"uia", L"uia", CuaBooleanParameter, TRUE },
     { L"timeout_ms", L"timeoutms", CuaNumberParameter, TRUE },
-    { L"max_nodes", L"maxnodes", CuaNumberParameter, TRUE },
+    { L"max_nodes", L"maxnodes", CuaNumberParameter, FALSE },
     { L"outfile", L"outfile", CuaStringParameter, FALSE },
     { L"runtime_id", L"runtimeid", CuaStringParameter, FALSE },
     { L"x", L"x", CuaNumberParameter, FALSE },
@@ -25,78 +25,104 @@ const CUA_PARAMETER_INFO CuaParameterInfo[CuaParamCount] = {
     { L"session", L"session", CuaStringParameter, TRUE },
     { L"width", L"width", CuaNumberParameter, FALSE },
     { L"height", L"height", CuaNumberParameter, FALSE },
-    { L"show", L"show", CuaBooleanParameter, FALSE }
+    { L"show", L"show", CuaBooleanParameter, FALSE },
+    { L"max_depth", L"maxdepth", CuaNumberParameter, FALSE },
+    { L"role", L"role", CuaStringParameter, FALSE },
+    { L"name_contains", L"namecontains", CuaStringParameter, FALSE },
+    { L"only_interactive", L"onlyinteractive", CuaBooleanParameter, FALSE },
+    { L"process", L"process", CuaStringParameter, FALSE },
+    { L"root", L"root", CuaStringParameter, FALSE },
+    { L"screenshot", L"screenshot", CuaBooleanParameter, TRUE },
+    { L"file", L"file", CuaStringParameter, FALSE },
+    { L"program", L"program", CuaStringParameter, FALSE },
+    { L"level", L"level", CuaStringParameter, FALSE },
+    { L"arguments", L"--", CuaStringParameter, FALSE }
 };
-
-typedef struct _CUA_METHOD_INFO
-{
-    CUA_METHOD Method;
-    PCWSTR Name;
-    PCWSTR Tool;
-    PCWSTR Command;
-    PCWSTR Operation;
-    ULONGLONG Parameters;
-} CUA_METHOD_INFO;
 
 #define P(Name) CUA_PARAM_BIT(Name)
-#define OBSERVE (P(OutFile) | P(Uia) | P(Backend) | P(Timeout) | P(MaxNodes))
-#define TARGET P(Handle)
-#define POINT (TARGET | P(X) | P(Y) | P(OutFile))
+#define IMAGE (P(OutFile) | P(Screenshot))
+#define TARGET (P(Handle) | IMAGE)
+#define XY (P(X) | P(Y))
+#define ELEMENT (P(Handle) | P(RuntimeId))
+#define OBSERVE (TARGET | P(Uia) | P(Backend) | P(Timeout) | P(MaxNodes) | P(MaxDepth) | \
+                 P(Role) | P(NameContains) | P(OnlyInteractive) | P(Process) | P(Root))
 static const CUA_METHOD_INFO Methods[] = {
-    { CuaMethodCapabilities, L"capabilities", NULL, NULL, NULL, 0 },
-    { CuaMethodInspect, L"inspect", L"CUA", L"Inspect", L"", OBSERVE | P(Handle) },
-    { CuaMethodLocate, L"locate", L"Run", L"Locate", L"", P(Path) },
-    { CuaMethodActivate, L"activate", L"CUA", L"Window", L"Activate", P(Handle) | P(OutFile) },
-    { CuaMethodMinimize, L"minimize", L"CUA", L"Window", L"Minimize", P(Handle) | P(OutFile) },
-    { CuaMethodMaximize, L"maximize", L"CUA", L"Window", L"Maximize", P(Handle) | P(OutFile) },
-    { CuaMethodCloseWindow, L"close_window", L"CUA", L"Window", L"Close", P(Handle) | P(OutFile) },
+    { CuaMethodUnknown },
+    { CuaMethodCapabilities, L"capabilities" },
+    { CuaMethodInspect, L"inspect", L"CUA", L"Inspect", L"", OBSERVE, 0,
+        L"Observe the desktop and foreground UIA, or a window by handle. For a deep page, inspect uia_truncation_reason." },
+    { CuaMethodLocate, L"locate", L"Run", L"Locate", L"", P(Path), P(Path), L"Select a path in Explorer." },
+    { CuaMethodActivate, L"activate", L"CUA", L"Window", L"Activate", TARGET, P(Handle), L"Activate a window." },
+    { CuaMethodMinimize, L"minimize", L"CUA", L"Window", L"Minimize", TARGET, P(Handle), L"Minimize a window." },
+    { CuaMethodMaximize, L"maximize", L"CUA", L"Window", L"Maximize", TARGET, P(Handle), L"Maximize a window." },
+    { CuaMethodCloseWindow, L"close_window", L"CUA", L"Window", L"Close", TARGET, P(Handle),
+        L"Request that a window close; check for a confirmation dialog." },
     { CuaMethodSessionEnableChildSession, L"session.enable_child_session", L"CUA", L"Session",
-        L"EnableChildSession", 0 },
-    { CuaMethodSessionList, L"session.list", L"CUA", L"Session", L"List", 0 },
+        L"EnableChildSession", 0, 0, L"Change machine settings for Windows child logon sessions; may prompt for UAC." },
+    { CuaMethodSessionList, L"session.list", L"CUA", L"Session", L"List", 0, 0,
+        L"List Windows logon sessions, their IDs and child desktop readiness." },
     { CuaMethodSessionCreateChild, L"session.create_child", L"CUA", L"Session", L"CreateChild",
-        P(Width) | P(Height) | P(Show) },
-    { CuaMethodSessionPreview, L"session.preview", L"CUA", L"Session", L"Preview", P(Session) | P(Show) },
-    { CuaMethodSessionDestroy, L"session.destroy", L"CUA", L"Session", L"Destroy", P(Session) },
-    { CuaMethodClick, L"click", L"CUA", L"Mouse", L"Click", POINT | P(Button) },
-    { CuaMethodDoubleClick, L"double_click", L"CUA", L"Mouse", L"DoubleClick", POINT | P(Button) },
-    { CuaMethodMove, L"move", L"CUA", L"Mouse", L"Move", POINT },
-    { CuaMethodScroll, L"scroll", L"CUA", L"Mouse", L"Wheel", POINT | P(Delta) | P(Axis) },
-    { CuaMethodDrag, L"drag", L"CUA", L"Mouse", L"Drag", POINT | P(Button) | P(ToX) | P(ToY) | P(Duration) },
-    { CuaMethodDown, L"down", L"CUA", L"Mouse", L"Down", POINT | P(Button) },
-    { CuaMethodUp, L"up", L"CUA", L"Mouse", L"Up", POINT | P(Button) },
-    { CuaMethodKeys, L"keys", L"CUA", L"Keys", L"", TARGET | P(Keys) | P(OutFile) },
-    { CuaMethodType, L"type", L"CUA", L"Text", L"", TARGET | P(Text) | P(TextMethod) | P(OutFile) },
-    { CuaMethodInvoke, L"invoke", L"CUA", L"Element", L"Invoke", TARGET | P(RuntimeId) | P(OutFile) },
-    { CuaMethodSetValue, L"set_value", L"CUA", L"Element", L"SetValue", TARGET | P(RuntimeId) | P(Text) | P(OutFile) },
-    { CuaMethodToggle, L"toggle", L"CUA", L"Element", L"Toggle", TARGET | P(RuntimeId) | P(OutFile) },
-    { CuaMethodSelect, L"select", L"CUA", L"Element", L"Select", TARGET | P(RuntimeId) | P(OutFile) }
+        P(Width) | P(Height) | P(Show), 0, L"Create or reuse a child Windows desktop and return its session ID." },
+    { CuaMethodSessionPreview, L"session.preview", L"CUA", L"Session", L"Preview", P(Session) | P(Show),
+        P(Session) | P(Show), L"Show or hide the preview of an owned child desktop." },
+    { CuaMethodSessionDestroy, L"session.destroy", L"CUA", L"Session", L"Destroy", P(Session), P(Session),
+        L"Log off an owned child desktop and end its applications." },
+    { CuaMethodClick, L"click", L"CUA", L"Mouse", L"Click", TARGET | XY | P(Button), XY,
+        L"Click pixels from the latest screenshot of this same handle and session. Prefer element_click for a UIA target." },
+    { CuaMethodDoubleClick, L"double_click", L"CUA", L"Mouse", L"DoubleClick", TARGET | XY | P(Button), XY,
+        L"Double-click a screenshot point." },
+    { CuaMethodMove, L"move", L"CUA", L"Mouse", L"Move", TARGET | XY, XY, L"Move to a screenshot point." },
+    { CuaMethodScroll, L"scroll", L"CUA", L"Mouse", L"Wheel", TARGET | XY | P(Delta) | P(Axis), XY,
+        L"Scroll at a screenshot point. Positive delta is up/right." },
+    { CuaMethodDrag, L"drag", L"CUA", L"Mouse", L"Drag", TARGET | XY | P(Button) | P(ToX) | P(ToY) | P(Duration),
+        XY | P(ToX) | P(ToY), L"Drag between two points in the same screenshot." },
+    { CuaMethodDown, L"down", L"CUA", L"Mouse", L"Down", TARGET | XY | P(Button), XY,
+        L"Hold a mouse button at a screenshot point; use drag for a complete gesture." },
+    { CuaMethodUp, L"up", L"CUA", L"Mouse", L"Up", TARGET | XY | P(Button), XY, L"Release a mouse button." },
+    { CuaMethodKeys, L"keys", L"CUA", L"Keys", L"", TARGET | P(Keys), P(Keys),
+        L"Send a chord to current focus. An IME may consume Enter; prefer invoking the confirmation button." },
+    { CuaMethodType, L"type", L"CUA", L"Text", L"", TARGET | P(Text) | P(TextMethod), P(Text),
+        L"Enter literal text in the focused control, then check the returned observation." },
+    { CuaMethodInvoke, L"invoke", L"CUA", L"Element", L"Invoke", ELEMENT | IMAGE, ELEMENT,
+        L"Invoke the observed element's UIA Invoke pattern." },
+    { CuaMethodSetValue, L"set_value", L"CUA", L"Element", L"SetValue", ELEMENT | IMAGE | P(Text), ELEMENT | P(Text),
+        L"Set the observed element's UIA Value directly. May bypass keyboard-driven edit behavior." },
+    { CuaMethodToggle, L"toggle", L"CUA", L"Element", L"Toggle", ELEMENT | IMAGE, ELEMENT, L"Toggle a UIA element." },
+    { CuaMethodSelect, L"select", L"CUA", L"Element", L"Select", ELEMENT | IMAGE, ELEMENT,
+        L"Select a UIA SelectionItem, including offscreen items. Some controls scroll it into view." },
+    { CuaMethodElementClick, L"element_click", L"CUA", L"Element", L"Click", ELEMENT | IMAGE, ELEMENT,
+        L"Physically click a visible UIA element by live runtime ID. No Invoke pattern or screenshot coordinates needed." },
+    { CuaMethodFileRecycle, L"file_recycle", L"File", L"Recycle", L"", P(File), P(File),
+        L"Move a file to the Recycle Bin." },
+    { CuaMethodFileInspect, L"text_inspect", L"Text", L"Inspect", L"", P(File), P(File),
+        L"Inspect a file's byte size, BOM and line endings." },
+    { CuaMethodRunElevate, L"run_elevate", L"Run", L"Elevate", L"", P(Program) | P(Arguments), P(Program),
+        L"Launch a program in the caller's session with Windows runas (UAC). Does not wait for its output." },
+    { CuaMethodRunRestrict, L"run_restrict", L"Run", L"Restrict", L"", P(Program) | P(Level) | P(Arguments),
+        P(Program) | P(Level), L"Launch a program with a restricted token in the caller's Windows session." }
 };
-#undef POINT
+_STATIC_ASSERT(ARRAYSIZE(Methods) == CuaMethodCount);
+_STATIC_ASSERT(CuaParamCount <= 64);
+#undef ELEMENT
+#undef XY
+#undef IMAGE
 #undef TARGET
 #undef OBSERVE
 #undef P
 
-static
 _Ret_maybenull_
 const CUA_METHOD_INFO*
-FindMethodInfo(
+CuaMethodInfo(
     _In_ CUA_METHOD Method)
 {
-    for (ULONG Index = 0; Index < ARRAYSIZE(Methods); Index++)
-    {
-        if (Methods[Index].Method == Method)
-        {
-            return &Methods[Index];
-        }
-    }
-    return NULL;
+    return Method > CuaMethodUnknown && Method < CuaMethodCount ? &Methods[Method] : NULL;
 }
 
 PCWSTR
 CuaMethodName(
     _In_ CUA_METHOD Method)
 {
-    const CUA_METHOD_INFO* Info = FindMethodInfo(Method);
+    const CUA_METHOD_INFO* Info = CuaMethodInfo(Method);
     return Info != NULL ? Info->Name : L"";
 }
 
@@ -104,7 +130,8 @@ CUA_METHOD
 CuaFindMethod(
     _In_ PCWSTR Name)
 {
-    for (ULONG Index = 0; Index < ARRAYSIZE(Methods); Index++)
+    // Local-only tools have no Worker RPC method.
+    for (ULONG Index = CuaMethodCapabilities; Index < CuaMethodFileRecycle; Index++)
     {
         if (wcscmp(Name, Methods[Index].Name) == 0)
         {
@@ -256,7 +283,7 @@ ReadString(
 
 static
 HRESULT
-ReadParameter(
+CuaReadParameter(
     _In_ IJsonValue* Value,
     _In_ CUA_PARAMETER Parameter,
     _Inout_ CUA_PARAMETERS* Parameters)
@@ -348,12 +375,12 @@ Exit:
     return Hr;
 }
 
-static
 HRESULT
-ParseParameters(
+CuaParseArguments(
     _In_ IJsonValue* Value,
-    _Inout_ CUA_PARAMETERS* Parameters,
-    _Inout_ CUA_ERROR* Error)
+    _Inout_ CUA_REQUEST* Request,
+    _Inout_ CUA_ERROR* Error,
+    _Out_opt_ DWORD* Session)
 {
     IJsonObject* Object = NULL;
     IJsonPairIterable* Iterable = NULL;
@@ -363,6 +390,10 @@ ParseParameters(
     HSTRING Key = NULL;
     boolean More;
     HRESULT Hr;
+    if (Session != NULL)
+    {
+        *Session = MAXDWORD;
+    }
     Hr = Value->lpVtbl->GetObject(Value, &Object);
     if (FAILED(Hr))
     {
@@ -396,17 +427,19 @@ ParseParameters(
         {
             goto Exit;
         }
-        PCWSTR Name = _Inline_WindowsGetStringRawBuffer(Key, NULL);
+        ULONG Length;
+        PCWSTR Name = _Inline_WindowsGetStringRawBuffer(Key, &Length);
         for (Index = 0; Index < CuaParamCount; ++Index)
         {
-            if (wcscmp(Name, CuaParameterInfo[Index].Name) == 0)
+            if (wcslen(CuaParameterInfo[Index].Name) == Length && wcscmp(Name, CuaParameterInfo[Index].Name) == 0)
             {
                 break;
             }
         }
-        if (Index == CuaParamCount)
+        if (Index == CuaParamCount || (Session != NULL && CuaParameterInfo[Index].Private &&
+            Index != CuaParamScreenshot && Index != CuaParamSession))
         {
-            Hr = RequestError(Error, L"Unknown command parameter. See Tools/CUA/README.md.");
+            Hr = RequestError(Error, L"Unknown command parameter. Use the tool's input schema or Help.");
             goto Exit;
         }
         Hr = Pair->lpVtbl->get_Value(Pair, &Item);
@@ -414,10 +447,25 @@ ParseParameters(
         {
             goto Exit;
         }
-        Hr = ReadParameter(Item, (CUA_PARAMETER)Index, Parameters);
+        if (Index == CuaParamSession && Session != NULL)
+        {
+            DOUBLE Number;
+            Hr = Item->lpVtbl->GetNumber(Item, &Number);
+            if (FAILED(Hr) || !isfinite(Number) || floor(Number) != Number || Number < 0 || Number >= MAXDWORD ||
+                !CuaAcceptsSession(Request->Method))
+            {
+                Hr = RequestError(Error, L"Session must be an accepted numeric Windows logon session ID.");
+                goto Exit;
+            }
+            *Session = (DWORD)Number;
+        } else
+        {
+            Hr = CuaReadParameter(Item, (CUA_PARAMETER)Index, &Request->Parameters);
+        }
         if (FAILED(Hr))
         {
-            RequestError(Error, L"A command parameter has an invalid JSON type or value.");
+            Error->Status = E_INVALIDARG;
+            Str_PrintfW(Error->Message, L"Parameter %ls has an invalid JSON type or value.", Name);
             goto Exit;
         }
         _Inline_WindowsDeleteString(Key);
@@ -515,7 +563,7 @@ CuaParseRequest(
         PCWSTR Name = _Inline_WindowsGetStringRawBuffer(Key, NULL);
         if (wcscmp(Name, L"params") == 0)
         {
-            Hr = ParseParameters(Value, &Request->Parameters, Error);
+            Hr = CuaParseArguments(Value, Request, Error, NULL);
             HasParameters = SUCCEEDED(Hr);
             if (FAILED(Hr))
             {
@@ -587,16 +635,29 @@ CuaValidateParameters(
     _In_ const CUA_REQUEST* Request,
     _Out_ CUA_ERROR* Error)
 {
-    const CUA_METHOD_INFO* Info = FindMethodInfo(Request->Method);
+    const CUA_METHOD_INFO* Info = CuaMethodInfo(Request->Method);
 
     RtlZeroMemory(Error, sizeof(*Error));
     if (Info == NULL)
     {
         return RequestError(Error, L"Unknown command. See Tools/CUA/README.md.");
     }
-    if ((Request->Parameters.Present & ~Info->Parameters) != 0)
+    ULONGLONG Extra = Request->Parameters.Present & ~Info->Parameters;
+    ULONGLONG Missing = Info->Required & ~Request->Parameters.Present;
+    for (ULONG Index = 0; (Extra | Missing) != 0 && Index < CuaParamCount; ++Index)
     {
-        return RequestError(Error, L"A parameter is not accepted by this command. See Tools/CUA/README.md.");
+        if (((Extra | Missing) & (1ull << Index)) != 0)
+        {
+            Error->Status = E_INVALIDARG;
+            Str_PrintfW(Error->Message, L"Parameter %ls %ls.", CuaParameterInfo[Index].Name,
+                (Extra & (1ull << Index)) != 0 ? L"is not accepted by this command" : L"is required");
+            return Error->Status;
+        }
+    }
+    if (CuaBoolean(&Request->Parameters, CuaParamScreenshot, FALSE) != FALSE &&
+        CuaHas(&Request->Parameters, CuaParamOutFile))
+    {
+        return RequestError(Error, L"Choose screenshot for an inline image or outfile to save a PNG.");
     }
     return S_OK;
 }

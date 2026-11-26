@@ -2,6 +2,10 @@
 
 #define WUA_UIA_MAX_RUNTIME_ID 128
 #define WUA_UIA_DEFAULT_TIMEOUT_MS 3000
+#define WUA_UIA_DEFAULT_NODES 256
+#define WUA_UIA_DEFAULT_DEPTH 32
+#define WUA_UIA_MAX_NODES 1024
+#define WUA_UIA_MAX_DEPTH 64
 #define WUA_UIA_MAX_TIMEOUT_MS 30000
 #define WUA_UIA_CONNECTION_TIMEOUT_MS 1000
 #define WUA_UIA_TRANSACTION_TIMEOUT_MS 2000
@@ -19,6 +23,8 @@ typedef struct _UIA_OPTIONS
     ULONG MaxNodes;
     ULONG MaxDepth;
     DWORD TimeoutMs;
+    ULONG RuntimeIdCount;
+    LONG RuntimeId[WUA_UIA_MAX_RUNTIME_ID]; // Optional subtree root for Inspect; target for Element.
 } UIA_OPTIONS;
 
 typedef struct _UIA_ELEMENT
@@ -37,6 +43,7 @@ typedef struct _UIA_ELEMENT
     LOGICAL Offscreen;
     LOGICAL Password;
     LOGICAL Focused;
+    LOGICAL Focusable, WebDocument, TextIsValue;
     LOGICAL BoundsValid;
     LOGICAL ClickablePointValid;
 } UIA_ELEMENT;
@@ -46,7 +53,8 @@ typedef struct _UIA_OBSERVATION
     UIA_ELEMENT* Elements;
     ULONG Count;
     HRESULT Status;
-    LOGICAL Truncated;
+    PCWSTR TruncationReason;
+    ULONG ReachedDepth;
 } UIA_OBSERVATION;
 
 typedef enum _UIA_ACTION
@@ -54,7 +62,8 @@ typedef enum _UIA_ACTION
     UiaActionInvoke = 1,
     UiaActionSetValue,
     UiaActionToggle,
-    UiaActionSelect
+    UiaActionSelect,
+    UiaActionClickPoint
 } UIA_ACTION;
 
 typedef struct _UIA_CONTEXT UIA_CONTEXT;
@@ -86,6 +95,7 @@ UiaAct(
     _In_ ULONG RuntimeIdCount,
     _In_ UIA_ACTION Action,
     _In_ PCWSTR Value,
-    _In_ DWORD TimeoutMs);
+    _In_ DWORD TimeoutMs,
+    _Out_opt_ POINT* Point);
 
 EXTERN_C_END

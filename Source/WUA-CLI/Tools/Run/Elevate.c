@@ -1,21 +1,10 @@
 ﻿#include "pch.h"
 
-static PWSTR Program;
-static PWSTR Arguments;
-
-static WUA_COMMAND_PARAMETER Parameters[] = {
-    DEF_PARAMETER_ENTRY(Program, String, TRUE),
-    DEF_PARAMETER_ENTRY(Arguments, Arguments, FALSE)
-};
-
-static WUA_COMMAND_FN Command;
-WUA_COMMAND Run_Elevate = { Parameters, ARRAYSIZE(Parameters), &Command };
-
-static
-_Function_class_(WUA_COMMAND_FN)
 _Ret_maybenull_
 IJsonObject*
-Command(VOID)
+RunElevate(
+    _In_ PCWSTR Program,
+    _In_opt_ PCWSTR Arguments)
 {
     IJsonObject* j;
     W32ERROR Error;

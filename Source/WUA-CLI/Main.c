@@ -1,68 +1,6 @@
 ﻿#include "pch.h"
 #include "Tools/CUA/Cli.h"
-
-/* List of all tools and commands */
-
-#define _DECL_COMMAND(Tool, Command) extern WUA_COMMAND Tool##_##Command
-
-#define _DEF_COMMAND(Tool, Command) { L""#Command, &Tool##_##Command }
-
-/* File */
-
-#define DECL_COMMAND(Command) _DECL_COMMAND(File, Command)
-#define DEF_COMMAND(Command) _DEF_COMMAND(File, Command)
-
-DECL_COMMAND(Recycle);
-
-static WUA_KV Tool_File[] = {
-    DEF_COMMAND(Recycle),
-    { NULL, NULL }
-};
-
-#undef DECL_COMMAND
-#undef DEF_COMMAND
-
-/* Run */
-
-#define DECL_COMMAND(Command) _DECL_COMMAND(Run, Command)
-#define DEF_COMMAND(Command) _DEF_COMMAND(Run, Command)
-
-DECL_COMMAND(Elevate);
-DECL_COMMAND(Restrict);
-
-static WUA_KV Tool_Run[] = {
-    DEF_COMMAND(Elevate),
-    DEF_COMMAND(Restrict),
-    { NULL, NULL }
-};
-
-#undef DECL_COMMAND
-#undef DEF_COMMAND
-
-/* Text */
-
-#define DECL_COMMAND(Command) _DECL_COMMAND(Text, Command)
-#define DEF_COMMAND(Command) _DEF_COMMAND(Text, Command)
-
-DECL_COMMAND(Inspect);
-
-static WUA_KV Tool_Text[] = {
-    DEF_COMMAND(Inspect),
-    { NULL, NULL }
-};
-
-#undef DECL_COMMAND
-#undef DEF_COMMAND
-
-/* All Tools */
-
-#define DEF_TOOL(Tool) { L""#Tool, &Tool_##Tool }
-
-static WUA_KV Tools[] = {
-    DEF_TOOL(File),
-    DEF_TOOL(Run),
-    DEF_TOOL(Text),
-};
+#include "Mcp.h"
 
 _Ret_maybenull_
 IJsonObject*
@@ -262,31 +200,6 @@ BuildCommandLineWithProgram(
     PS_FreeCommandLineBuffer(QuotedProgram);
     *CommandLine = Buffer;
     return STATUS_SUCCESS;
-}
-
-static
-_Success_(return != FALSE)
-LOGICAL
-FindCommand(
-    _In_ PCWSTR ToolName,
-    _In_ PCWSTR CommandName,
-    _Out_ PWUA_COMMAND* Command)
-{
-    for (ULONG i = 0; i < ARRAYSIZE(Tools); i++)
-    {
-        if (_wcsicmp(Tools[i].Key, ToolName) == 0)
-        {
-            for (PWUA_KV j = (PWUA_KV)(Tools[i].Value); j->Key != NULL; j++)
-            {
-                if (_wcsicmp(j->Key, CommandName) == 0)
-                {
-                    *Command = (PWUA_COMMAND)(j->Value);
-                    return TRUE;
-                }
-            }
-        }
-    }
-    return FALSE;
 }
 
 static
@@ -494,83 +407,13 @@ wmain(
     _In_ int argc,
     _In_reads_(argc) _Pre_z_ wchar_t** argv)
 {
-    IJsonObject* j;
-    IJsonValue* Value = NULL;
-    HSTRING_HEADER Header;
-    HSTRING Name;
-    boolean Ok = FALSE;
-    BOOL CPSet;
-    UINT OriginalCP;
-    PCWSTR InvalidParameter;
-    PWUA_COMMAND Command = NULL;
-    HRESULT Hr;
-
-    if (argc >= 2 && (_wcsicmp(argv[1], L"CUA") == 0 ||
-                      (argc >= 3 && _wcsicmp(argv[1], L"Run") == 0 && _wcsicmp(argv[2], L"Locate") == 0)))
+    if (argc == 1 || (argc == 2 && _wcsicmp(argv[1], L"MCP") == 0))
     {
-        return WuaCliMain(argc - 2, argv + 2, argv[1]);
+        return McpMain();
     }
-
-    if (argc >= 3)
+    if (_wcsicmp(argv[1], L"Help") == 0)
     {
-        FindCommand(argv[1], argv[2], &Command);
+        return McpHelp(argc - 2, argv + 2);
     }
-    Hr = RoInitialize(RO_INIT_SINGLETHREADED);
-    if (FAILED(Hr))
-    {
-        return 1;
-    }
-
-    OriginalCP = GetConsoleOutputCP();
-    CPSet = SetConsoleOutputCP(CP_UTF8);
-
-    if (Command != NULL)
-    {
-        InvalidParameter = InitCommandParameters(Command, argc - 3, argv + 3);
-        if (InvalidParameter == NULL)
-        {
-#ifdef _DEBUG
-            PS_DelayExec(2000);
-#endif
-            j = Command->Func();
-        } else
-        {
-            j = BuildErrorOutput(E_INVALIDARG, "Parameter \"%ls\" is invalid or required.", InvalidParameter);
-        }
-    } else
-    {
-        j = BuildErrorOutput(E_INVALIDARG, "Invalid parameters, see README.md for more information.");
-    }
-
-    if (j == NULL)
-    {
-        Hr = E_OUTOFMEMORY;
-    } else
-    {
-        Hr = _Inline_WindowsCreateStringReference(L"ok", 2, &Header, &Name);
-        if (SUCCEEDED(Hr))
-        {
-            Hr = j->lpVtbl->GetNamedBoolean(j, Name, &Ok);
-        }
-        if (SUCCEEDED(Hr))
-        {
-            Hr = j->lpVtbl->QueryInterface(j, &IID_IJsonValue, (PVOID*)&Value);
-        }
-        if (SUCCEEDED(Hr))
-        {
-            Hr = Util_WriteJson(Value, _Inline_GetStdHandle(STD_OUTPUT_HANDLE));
-            Value->lpVtbl->Release(Value);
-        }
-    }
-    if (j != NULL)
-    {
-        j->lpVtbl->Release(j);
-    }
-    RoUninitialize();
-
-    if (CPSet != FALSE)
-    {
-        SetConsoleOutputCP(OriginalCP);
-    }
-    return SUCCEEDED(Hr) && Ok != FALSE ? 0 : 1;
+    return WuaCliMain(argc - 2, argv + 2, argv[1]);
 }

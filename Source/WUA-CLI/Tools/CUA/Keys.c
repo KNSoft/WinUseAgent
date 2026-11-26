@@ -1,23 +1,24 @@
 ﻿#include "pch.h"
 #include "Server.h"
 
+#define NAMED_KEYS(X) X(CTRL, CONTROL) X(CONTROL, CONTROL) X(SHIFT, SHIFT) X(ALT, MENU) X(WIN, LWIN) \
+    X(ENTER, RETURN) X(TAB, TAB) X(ESC, ESCAPE) X(ESCAPE, ESCAPE) X(SPACE, SPACE) X(BACKSPACE, BACK) \
+    X(DELETE, DELETE) X(INSERT, INSERT) X(HOME, HOME) X(END, END) X(PAGEUP, PRIOR) X(PAGEDOWN, NEXT) \
+    X(LEFT, LEFT) X(RIGHT, RIGHT) X(UP, UP) X(DOWN, DOWN)
+
+#define KEY_TEXT(Name, Code) L" " L## #Name
+const WCHAR CuaKeyNames[] = L"A-Z 0-9 F1-F24" NAMED_KEYS(KEY_TEXT);
+#undef KEY_TEXT
+
 HRESULT
 CuaKeyCode(
     _Inout_ CUA_COMMAND* Command,
     _In_ PCWSTR Name,
     _Out_ PWORD Key)
 {
-    static const struct
-    {
-        PCWSTR Name;
-        WORD Code;
-    } Keys[] = { { L"CTRL", VK_CONTROL },  { L"CONTROL", VK_CONTROL }, { L"SHIFT", VK_SHIFT },
-                 { L"ALT", VK_MENU },      { L"WIN", VK_LWIN },        { L"ENTER", VK_RETURN },
-                 { L"TAB", VK_TAB },       { L"ESC", VK_ESCAPE },      { L"ESCAPE", VK_ESCAPE },
-                 { L"SPACE", VK_SPACE },   { L"BACKSPACE", VK_BACK },  { L"DELETE", VK_DELETE },
-                 { L"INSERT", VK_INSERT }, { L"HOME", VK_HOME },       { L"END", VK_END },
-                 { L"PAGEUP", VK_PRIOR },  { L"PAGEDOWN", VK_NEXT },   { L"LEFT", VK_LEFT },
-                 { L"RIGHT", VK_RIGHT },   { L"UP", VK_UP },           { L"DOWN", VK_DOWN } };
+#define KEY_ENTRY(Name, Code) { L## #Name, VK_##Code },
+    static const struct { PCWSTR Name; WORD Code; } Keys[] = { NAMED_KEYS(KEY_ENTRY) };
+#undef KEY_ENTRY
     *Key = 0;
     for (ULONG Index = 0; Index < ARRAYSIZE(Keys); ++Index)
     {

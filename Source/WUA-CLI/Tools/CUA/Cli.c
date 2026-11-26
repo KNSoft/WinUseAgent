@@ -48,9 +48,8 @@ BindStringParameter(
     return CuaSetString(Parameters, Parameter, Text);
 }
 
-static
 LOGICAL
-IsSuccessfulReply(
+WuaReplyOk(
     _In_ IJsonValue* Reply)
 {
     IJsonObject* Object = NULL;
@@ -464,7 +463,7 @@ WuaCliMain(
     _In_ PCWSTR Tool)
 {
     WUA_COMMAND_PARAMETER Descriptors[CuaParamCount + 2] = { 0 };
-    WUA_COMMAND Parsed = { Descriptors, 0, NULL };
+    WUA_COMMAND Parsed = { Descriptors, 0 };
     CUA_PARAMETER ParameterIds[CuaParamCount];
     PWSTR Strings[CuaParamCount] = { 0 };
     ULONG Session = NtCurrentPeb()->SessionId;
@@ -474,22 +473,12 @@ WuaCliMain(
     CUA_PARAMETER Parameter;
     CUA_REQUEST Request = { 0 };
     CUA_ERROR Error = { 0 };
-    IJsonValue* Wire = NULL;
     IJsonValue* Reply = NULL;
-    WCHAR SessionText[11];
-    UNICODE_STRING Path;
-    UNICODE_STRING FullPath = { 0 };
-    PWSTR Name;
     PCWSTR Command;
     PCWSTR Invalid;
-    DWORD OwnSession = NtCurrentPeb()->SessionId;
-    DWORD SessionId, ParentId;
-    DWORD Timeout = 30000;
-    LOGICAL Sent = FALSE;
-    LOGICAL ParentRoute;
+    DWORD SessionId;
     HRESULT Hr;
     HRESULT Initialized;
-    NTSTATUS Status;
     int ExitCode = 1;
     int Start = 1;
 
@@ -524,11 +513,7 @@ WuaCliMain(
             return ConfigureChildSessionMain(Argv[1], SessionId, Argv[3]);
         }
     }
-    Initialized = RoInitialize(RO_INIT_MULTITHREADED);
-    if (Initialized == RPC_E_CHANGED_MODE)
-    {
-        Initialized = RoInitialize(RO_INIT_SINGLETHREADED);
-    }
+    Initialized = RoInitialize(RO_INIT_SINGLETHREADED);
     Hr = Initialized;
     if (FAILED(Hr))
     {
@@ -538,7 +523,7 @@ WuaCliMain(
     {
         Hr = E_INVALIDARG;
         Error.Status = Hr;
-        Str_CopyW(Error.Message, L"A command is required. See Source/WUA-CLI/Tools/CUA/README.md.");
+        Str_CopyW(Error.Message, L"A command is required. Use Help to list commands.");
         goto Exit;
     }
     Command = Argv[0];
@@ -573,7 +558,7 @@ WuaCliMain(
             Descriptor->Buffer = (PVOID*)&Request.Parameters.Values[Index].Boolean;
         } else
         {
-            Descriptor->Type = WUA_Parameter_String;
+            Descriptor->Type = Index == CuaParamArguments ? WUA_Parameter_Arguments : WUA_Parameter_String;
             Descriptor->SizeOfBuffer = sizeof(PWSTR);
             Descriptor->Buffer = (PVOID*)&Strings[Index];
         }
@@ -604,7 +589,7 @@ WuaCliMain(
     {
         Hr = E_INVALIDARG;
         Error.Status = Hr;
-        Str_CopyW(Error.Message, L"Unknown command or operation. See Tools/CUA/README.md.");
+        Str_CopyW(Error.Message, L"Unknown command or operation. Use Help to list commands.");
         goto Exit;
     }
     for (ULONG Index = 0; Index < PublicCount; Index++)
@@ -627,12 +612,112 @@ WuaCliMain(
             Request.Parameters.Present |= 1ull << Parameter;
         }
     }
-    SessionId = Session;
-    // Resolve file paths in the CLI's working directory before routing to a Worker.
-    Parameter = CuaHas(&Request.Parameters, CuaParamOutFile) != FALSE ? CuaParamOutFile : CuaParamPath;
-    if (CuaHas(&Request.Parameters, Parameter) != FALSE)
+    Hr = WuaCall(&Request, Descriptors[PublicCount].SizeOfBuffer == 0 ? &Session : NULL, &Reply);
+Exit:
+    if (FAILED(Hr) && SUCCEEDED(Initialized))
     {
-        Status = RtlInitUnicodeStringEx(&Path, CuaString(&Request.Parameters, Parameter, L""));
+        BuildCliError(Hr, FALSE, &Error, &Reply);
+    }
+    if (Reply != NULL)
+    {
+        ExitCode = WuaReplyOk(Reply) != FALSE ? 0 : 1;
+        if (FAILED(Util_WriteJson(Reply, _Inline_GetStdHandle(STD_OUTPUT_HANDLE))))
+        {
+            ExitCode = 1;
+        }
+        Reply->lpVtbl->Release(Reply);
+    }
+    CuaFreeRequest(&Request);
+    if (SUCCEEDED(Initialized))
+    {
+        RoUninitialize();
+    }
+    return ExitCode;
+}
+
+HRESULT
+WuaCall(
+    _Inout_ CUA_REQUEST* Request,
+    _In_opt_ const DWORD* Session,
+    _Outptr_ IJsonValue** Reply)
+{
+    CUA_PARAMETERS* Params = &Request->Parameters;
+    CUA_PARAMETER Parameter = CuaHas(Params, CuaParamOutFile) != FALSE ? CuaParamOutFile : CuaParamPath;
+    DWORD OwnSession = NtCurrentPeb()->SessionId;
+    DWORD SessionId = Session != NULL ? *Session : OwnSession, ParentId;
+    WCHAR SessionText[11];
+    UNICODE_STRING Path, FullPath = { 0 };
+    PWSTR Name;
+    CUA_ERROR Error = { 0 };
+    IJsonValue* Wire = NULL;
+    IJsonObject* Local;
+    LOGICAL Sent = FALSE;
+    NTSTATUS Status;
+    HRESULT Hr;
+    *Reply = NULL;
+    if (Session != NULL && CuaAcceptsSession(Request->Method) == FALSE &&
+        !(Request->Method == CuaMethodSessionEnableChildSession && *Session == OwnSession))
+    {
+        Hr = E_INVALIDARG;
+        Error.Status = Hr;
+        Str_CopyW(Error.Message, L"This command runs in the caller's Windows session and does not accept Session.");
+        goto Exit;
+    }
+    if (Request->Method == CuaMethodSessionPreview || Request->Method == CuaMethodSessionDestroy)
+    {
+        if (Session == NULL || WinStationGetParentSessionId(SessionId, &ParentId) == FALSE ||
+            ParentId == MAXULONG || ParentId == SessionId)
+        {
+            Hr = E_INVALIDARG;
+            Error.Status = Hr;
+            Str_CopyW(Error.Message, L"Preview and Destroy require the Windows ID of an owned child session.");
+            goto Exit;
+        }
+        Str_DecFromUIntW(SessionId, SessionText);
+        Hr = CuaSetString(Params, CuaParamSession, SessionText);
+        if (FAILED(Hr))
+        {
+            goto Exit;
+        }
+        SessionId = ParentId;
+    }
+    Hr = CuaValidateParameters(Request, &Error);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    switch (Request->Method)
+    {
+    case CuaMethodFileRecycle:
+        Local = FileRecycle(CuaString(Params, CuaParamFile, L""));
+        break;
+    case CuaMethodFileInspect:
+        Local = TextInspect(CuaString(Params, CuaParamFile, L""));
+        break;
+    case CuaMethodRunElevate:
+        Local = RunElevate(CuaString(Params, CuaParamProgram, L""), CuaString(Params, CuaParamArguments, L""));
+        break;
+    case CuaMethodRunRestrict:
+        Local = RunRestrict(CuaString(Params, CuaParamProgram, L""), CuaString(Params, CuaParamLevel, L""),
+                            CuaString(Params, CuaParamArguments, L""));
+        break;
+    case CuaMethodSessionEnableChildSession:
+        return EnableChildSession(Reply);
+    default:
+        goto Route;
+    }
+    if (Local == NULL)
+    {
+        return E_OUTOFMEMORY;
+    }
+    Hr = Local->lpVtbl->QueryInterface(Local, &IID_IJsonValue, (PVOID*)Reply);
+    Local->lpVtbl->Release(Local);
+    return Hr;
+Route:
+    // Resolve file paths in the caller's working directory before routing to a Worker.
+    if (CuaHas(Params, Parameter) != FALSE)
+    {
+        Status = RtlInitUnicodeStringEx(&Path, CuaString(Params, Parameter, L""));
         if (!NT_SUCCESS(Status) || Path.Length == 0)
         {
             Hr = E_INVALIDARG;
@@ -666,49 +751,11 @@ WuaCliMain(
                 goto Exit;
             }
         }
-        Hr = CuaSetString(&Request.Parameters, Parameter, Name);
+        Hr = CuaSetString(Params, Parameter, Name);
         if (FAILED(Hr))
         {
             goto Exit;
         }
-    }
-    ParentRoute = Request.Method == CuaMethodSessionPreview || Request.Method == CuaMethodSessionDestroy;
-    if (ParentRoute != FALSE)
-    {
-        if (Descriptors[PublicCount].SizeOfBuffer != 0 ||
-            WinStationGetParentSessionId(Session, &ParentId) == FALSE || ParentId == MAXULONG || ParentId == Session)
-        {
-            Hr = E_INVALIDARG;
-            Error.Status = Hr;
-            Str_CopyW(Error.Message, L"Preview and Destroy require the Windows ID of an owned child session.");
-            goto Exit;
-        }
-        Str_DecFromUIntW(Session, SessionText);
-        Hr = CuaSetString(&Request.Parameters, CuaParamSession, SessionText);
-        if (FAILED(Hr))
-        {
-            goto Exit;
-        }
-        SessionId = ParentId;
-    }
-    Hr = CuaValidateParameters(&Request, &Error);
-    if (FAILED(Hr))
-    {
-        goto Exit;
-    }
-    if (Request.Method == CuaMethodSessionEnableChildSession)
-    {
-        if (SessionId != OwnSession)
-        {
-            Hr = E_INVALIDARG;
-            goto Exit;
-        }
-        Hr = EnableChildSession(&Reply);
-        if (FAILED(Hr))
-        {
-            goto Exit;
-        }
-        goto Emit;
     }
     if (SessionId == OwnSession)
     {
@@ -718,59 +765,24 @@ WuaCliMain(
             goto Exit;
         }
     }
-    Hr = CuaBuildRequest(&Request, &Wire);
+    Hr = CuaBuildRequest(Request, &Wire);
     if (FAILED(Hr))
     {
         goto Exit;
     }
-    if (Request.Method == CuaMethodSessionCreateChild)
-    {
-        Timeout = INFINITE;
-    }
-    Hr = CuaCallServer(SessionId, Wire, Timeout, &Reply, &Sent);
-    if (FAILED(Hr))
-    {
-        goto Exit;
-    }
-Emit:
-    ExitCode = IsSuccessfulReply(Reply) != FALSE ? 0 : 1;
-    Hr = Util_WriteJson(Reply, _Inline_GetStdHandle(STD_OUTPUT_HANDLE));
-    if (FAILED(Hr))
-    {
-        goto Exit;
-    }
-    goto Cleanup;
+    Hr = CuaCallServer(SessionId, Wire, Request->Method == CuaMethodSessionCreateChild ? INFINITE : 30000, Reply, &Sent);
 Exit:
-    ExitCode = 1;
     if (FAILED(Hr))
     {
-        if (Reply != NULL)
-        {
-            Reply->lpVtbl->Release(Reply);
-        }
-        Reply = NULL;
-        if (SUCCEEDED(BuildCliError(Hr, Sent, &Error, &Reply)))
-        {
-            Util_WriteJson(Reply, _Inline_GetStdHandle(STD_OUTPUT_HANDLE));
-        }
+        Hr = BuildCliError(Hr, Sent, &Error, Reply);
     }
-Cleanup:
     if (FullPath.Buffer != NULL)
     {
         NT_FreeNtPath(&FullPath);
-    }
-    CuaFreeRequest(&Request);
-    if (Reply != NULL)
-    {
-        Reply->lpVtbl->Release(Reply);
     }
     if (Wire != NULL)
     {
         Wire->lpVtbl->Release(Wire);
     }
-    if (SUCCEEDED(Initialized))
-    {
-        RoUninitialize();
-    }
-    return ExitCode;
+    return Hr;
 }

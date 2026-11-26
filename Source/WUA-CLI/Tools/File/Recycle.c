@@ -1,20 +1,10 @@
 ﻿#include "pch.h"
 #include <shobjidl.h>
 
-static PWSTR File;
-
-static WUA_COMMAND_PARAMETER Parameters[] = {
-    DEF_PARAMETER_ENTRY(File, String, TRUE)
-};
-
-static WUA_COMMAND_FN Command;
-WUA_COMMAND File_Recycle = { Parameters, ARRAYSIZE(Parameters), &Command };
-
-static
-_Function_class_(WUA_COMMAND_FN)
 _Ret_maybenull_
 IJsonObject*
-Command(VOID)
+FileRecycle(
+    _In_ PCWSTR File)
 {
     UNICODE_STRING Path;
     PWSTR ParsingName;

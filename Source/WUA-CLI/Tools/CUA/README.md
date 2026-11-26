@@ -4,6 +4,8 @@ Runtime support and validation target Windows 11. Older Windows releases are not
 
 The [agent guide](../../AGENTS.md) describes the workflow. See [command lines and JSON examples](Examples.md). Use `WUA-CLI.exe CUA <Command> [Name=value]`; a leading hyphen is optional. Command, parameter and Keys key names are case-insensitive. Quote an entire argument containing spaces.
 
+The same exe without arguments serves MCP over stdio. [Client configuration](../../../../README.md). `tools/list` is the MCP reference; `Help [tool] [command] [operation]` is the CLI reference. MCP keys are an array (`["CTRL","A"]`); handles and runtime IDs stay strings even if all digits. `screenshot: true` returns a PNG image content block (up to 8 MiB); `outfile` saves to disk instead. The text content block carries the complete native JSON reply, including any observation on error. `isError` reflects `ok=false`, not a supplemental image failure.
+
 ## Parameters and results
 
 | Parameter | Meaning |
@@ -20,10 +22,18 @@ Input and window operations return fresh inspection information. If their main A
 
 | Command | Parameters |
 | --- | --- |
-| `CUA Inspect` | `[Handle=<hex>] [Session] [OutFile]` |
+| `CUA Inspect` | `[Handle=<hex>] [Session] [OutFile] [MaxDepth=0..64] [MaxNodes=1..1024] [Root=<runtime-id>] [NameContains=<text>] [Role=<role>] [OnlyInteractive=true] [Process=<exe>]` |
 | `CUA Window` | `Action=Activate|Minimize|Maximize|Close Handle=<hex> [Session] [OutFile]` |
 
 Desktop inspection observes the virtual desktop, lists top-level windows and inspects foreground UIA. Window inspection includes owned dialogs, UIA and processed input context. All window observations include the nonclient area. Minimize and Close return desktop context; Close may display the application's confirmation dialog.
+
+UIA defaults to depth **32** (root = 0) and **256** visited nodes. `uia_truncation_reason` identifies `max_depth`, `max_nodes`, `timeout`, `uia_error` or `json_byte_budget`; on truncation the result includes the effective limits and `uia_reached_depth` when nodes were observed. A depth limit prunes that branch only. For a crowded tree, pass a previously observed `runtime_id` as `Root` with the same window Handle. Budgets then apply from that element. This is a fresh traversal of a live subtree; it does not resume an old snapshot.
+
+`Role` matches the returned localized role exactly; `NameContains` is a substring. Both ignore case. `OnlyInteractive` keeps enabled elements that have keyboard focusability or a supported action pattern. These filters combine, reduce **returned** elements, and do not raise traversal budgets. `uia_visited` is the pre-filter count. `parent` indexes the nearest returned ancestor, if any. Desktop-only `Process` matches the executable basename in the windows list; UIA still targets the foreground. Inspect the matching window's handle next.
+
+A missing `point_image_px` has `point_unavailable_reason` (e.g. `offscreen`, `disabled`, `zero_size`, `outside_frame`, `geometry_changed`). Do not invent a point. For supported tree/list items use Select, which can also scroll the item into view depending on the provider.
+
+`page_title` and `url` are best-effort summaries of an observed visible browser document. `url` requires an HTTP(S) document value; the harness does not infer navigation from text typed in the address bar. `focused_control_text` is included when current focus and a non-password UIA text/value are observed. Missing fields are unknown; these samples are not atomic.
 
 All returned coordinates start at the screenshot's upper-left corner. Desktop coordinates start at the virtual desktop's upper-left corner, even when monitors have negative Windows coordinates. Window coordinates start at the full window's upper-left corner. UIA `bounds_image_px` and `point_image_px` already use that coordinate system. Copy the point directly into Mouse with the same Handle and Session; do not convert screen, client or DPI coordinates. Missing or inconsistent geometry produces no pointer point.
 
@@ -47,7 +57,7 @@ WUA-CLI.exe CUA Window Action=Close Handle=<hex>
 | `CUA Mouse` | `Operation=Click|DoubleClick|Move|Wheel|Drag|Down|Up X=<n> Y=<n> [Handle]` |
 | `CUA Text` | `Text=<literal text> [Method=Message|Paste] [Handle]` |
 | `CUA Keys` | `Keys=CTRL+A` (1-8 unique key names), `[Handle]` |
-| `CUA Element` | `Operation=Invoke|SetValue|Toggle|Select Handle=<hex> RuntimeId=<value>`, Text for SetValue |
+| `CUA Element` | `Operation=Invoke|SetValue|Toggle|Select|Click Handle=<hex> RuntimeId=<value>`, Text for SetValue |
 
 These commands accept Session and OutFile. Mouse defaults to Button=Left; Click, DoubleClick, Down, Up and Drag also accept Right, Middle, X1 or X2. Wheel uses `Delta=120 Axis=Vertical|Horizontal`; positive is up/right. Drag requires ToX/ToY in the same screenshot coordinate system and optionally DurationMs. Prefer Drag for a complete gesture; Down/Move/Up remain available for scripts.
 
@@ -55,7 +65,7 @@ Text and Keys use current focus. With Handle, the harness activates the window a
 
 Message is Text's default: probe WM_UNICHAR support, otherwise use WM_CHAR for a Unicode control. It leaves the clipboard untouched. Paste retains the original OLE object, supplies temporary Unicode text and sends Ctrl+V. It restores the object on a best-effort basis if clipboard ownership is unchanged; restoration does not guarantee that every original format remains readable. A new clipboard owner is left intact.
 
-For an Element action, copy `runtime_id` unchanged from Inspect: it is a comma-separated string of native signed integers. Use the same observed window's Handle. Choose an operation supported by the element's `patterns`. SetValue may bypass normal keyboard-driven edit behavior.
+For an Element action, copy `runtime_id` unchanged from Inspect: it is a comma-separated string of native signed integers. Use the same observed window's Handle. Prefer an operation supported by `patterns`. SetValue may bypass normal keyboard-driven edit behavior. Element Click instead resolves a live physical point after raising the window, verifies the UIA hit (element or descendant) and uses the ordinary mouse checks. It does not scroll or retry. For raw mouse input, discard old coordinates after a layout change. Keys are real key events: an IME can consume ENTER. Use Invoke or click the button when available.
 
 ```powershell
 WUA-CLI.exe CUA Mouse Operation=Click Handle=<hex> X=120 Y=80
@@ -75,6 +85,8 @@ WUA-CLI.exe CUA Element Operation=Select Handle=<hex> RuntimeId=<runtime-id>
 ```
 
 ## Sessions
+
+Session and ChildSession denote Windows logon desktops, not agent conversations. CreateChild needs an **elevated parent Worker**, since that process starts the child Worker. An unelevated client may use an already elevated parent Worker. If elevation is required, launch from an administrator terminal; restarting only the client does not replace an existing non-elevated Worker. Do not stop a Worker that owns an in-use child.
 
 ```powershell
 WUA-CLI.exe CUA Session CreateChild Width=1600 Height=900 Show=false
@@ -101,4 +113,4 @@ Workers start hidden under the same account. Standard accounts operate directly;
 | `Text Inspect` | `File=<path>`; size, encoding, BOM and line endings |
 | `File Recycle` | `File=<path>`; move to Recycle Bin |
 
-Run Locate shares the CUA session route; relative Path resolves in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. Files are on the same machine in all sessions. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.
+Only Run Locate accepts Session. Run Elevate and Run Restrict start programs in the caller's session; for another desktop, use that session's input (e.g. WIN+R). Relative Locate paths resolve in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. Files are on the same machine in all sessions. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.

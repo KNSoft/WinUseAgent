@@ -1,6 +1,9 @@
 ﻿#include "pch.h"
 #include "Server.h"
 #include <corerror.h>
+#include <wincrypt.h>
+
+#pragma comment(lib, "crypt32.lib")
 
 typedef struct _INPUT_OBSERVATION
 {
@@ -84,7 +87,7 @@ BuildInteraction(
     _Inout_ CUA_COMMAND* Command,
     _Inout_ CUA_OBSERVATION* Observed,
     _In_ const INPUT_OBSERVATION* Input,
-    _Outptr_ IJsonValue** Value)
+    _In_ IJsonObject* Result)
 {
     IJsonObject *Object = NULL, *Focus = NULL, *Caret = NULL;
     IJsonValue* Child = NULL;
@@ -94,7 +97,6 @@ BuildInteraction(
     HWND FocusRoot;
     WCHAR ClassName[256];
     HRESULT Hr;
-    *Value = NULL;
     LOGICAL ModalLoop = (Gui->flags &
                          (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE | GUI_INMOVESIZE)) != 0;
     LOGICAL WasCurrent = Input->Available && Observed->UiaWindow.Handle == Observed->Foreground &&
@@ -147,6 +149,20 @@ BuildInteraction(
             if (FAILED(Hr))
             {
                 goto Exit;
+            }
+            for (ULONG Index = 0; FocusRoot == Observed->UiaWindow.Handle && Index < Observed->ElementCount; ++Index)
+            {
+                const UIA_ELEMENT* Element = &Observed->Elements[Index];
+                if (Element->Focused && !Element->Password && (Element->TextIsValue || Element->Text[0] != 0))
+                {
+                    Hr = Data_JsonObjectSetString(Factory, Result, L"focused_control_text", Element->Text,
+                                                  (ULONG)wcslen(Element->Text));
+                    if (FAILED(Hr))
+                    {
+                        goto Exit;
+                    }
+                    break;
+                }
             }
             Hr = Focus->lpVtbl->QueryInterface(Focus, &IID_IJsonValue, (PVOID*)&Child);
             if (FAILED(Hr))
@@ -266,7 +282,11 @@ BuildInteraction(
     {
         goto Exit;
     }
-    Hr = Object->lpVtbl->QueryInterface(Object, &IID_IJsonValue, (PVOID*)Value);
+    Hr = Object->lpVtbl->QueryInterface(Object, &IID_IJsonValue, (PVOID*)&Child);
+    if (SUCCEEDED(Hr))
+    {
+        Hr = Data_JsonObjectSetValue(Result, L"interaction", Child);
+    }
 Exit:
     if (Child != NULL)
     {
@@ -393,7 +413,7 @@ DescribeWindows(
             continue;
         }
         if (FAILED(CuaQueryWindow(Handles[Index], &Window)) ||
-            FAILED(CuaBuildWindowInfo(Command, &Window, &Observed->Frame, &Value)))
+            CuaBuildWindowInfo(Command, &Window, &Observed->Frame, &Value) != S_OK)
         {
             continue;
         }
@@ -490,6 +510,7 @@ BuildElement(
     WCHAR RuntimeId[WUA_UIA_MAX_RUNTIME_ID * 12];
     ULONG Length = 0;
     RECT Bounds;
+    POINT Point;
     HRESULT Hr;
     *Value = NULL;
     Hr = Data_JsonCreateObject(&Object);
@@ -568,6 +589,9 @@ BuildElement(
     }
     LOGICAL InFrame = Element->BoundsValid && Observed->UiaImageAligned &&
                       IntersectRect(&Bounds, &Element->Bounds, &Observed->Frame.ScreenBounds);
+    LOGICAL HasPoint = InFrame && Element->Enabled && Element->Offscreen == FALSE &&
+        CuaElementPoint(&Element->Bounds, Element->ClickablePointValid ? &Element->ClickablePoint : NULL,
+                        &Observed->Frame, &Point);
     if (InFrame != FALSE)
     {
         OffsetRect(&Bounds, -Observed->Frame.ScreenBounds.left, -Observed->Frame.ScreenBounds.top);
@@ -576,10 +600,7 @@ BuildElement(
         {
             goto Exit;
         }
-        POINT Point;
-        if (Element->Enabled && Element->Offscreen == FALSE &&
-            CuaElementPoint(Element, &Observed->Frame.ScreenBounds, Observed->Frame.Monitors,
-                            Observed->Frame.MonitorCount, &Point))
+        if (HasPoint != FALSE)
         {
             Hr = Data_JsonCreateObject(&Position);
             if (FAILED(Hr))
@@ -608,6 +629,17 @@ BuildElement(
             }
             Child->lpVtbl->Release(Child);
             Child = NULL;
+        }
+    }
+    if (HasPoint == FALSE)
+    {
+        PCWSTR Reason = Element->Offscreen ? L"offscreen" : Element->Enabled == FALSE ? L"disabled" :
+            Observed->UiaImageAligned == FALSE ? L"geometry_changed" : Element->BoundsValid == FALSE ? L"no_bounds" :
+            IsRectEmpty(&Element->Bounds) ? L"zero_size" : InFrame == FALSE ? L"outside_frame" : L"outside_displays";
+        Hr = Data_JsonObjectSetString(Factory, Object, L"point_unavailable_reason", Reason, (ULONG)wcslen(Reason));
+        if (FAILED(Hr))
+        {
+            goto Exit;
         }
     }
     Hr = Data_JsonCreateObject(&Patterns);
@@ -696,6 +728,13 @@ DescribeElements(
     }
     if (Requested && Observed->UiaWindow.Handle != NULL)
     {
+        const CUA_PARAMETERS* Args = &Command->Request->Parameters;
+        PCWSTR Role = CuaString(Args, CuaParamRole, L"");
+        PCWSTR Name = CuaString(Args, CuaParamNameContains, L"");
+        LOGICAL Interactive = CuaBoolean(Args, CuaParamOnlyInteractive, FALSE);
+        LOGICAL PageFound = FALSE;
+        LONG Parents[WUA_UIA_MAX_NODES];
+        ULONG Returned = 0;
         RECT Current;
         UIA_OBSERVATION Tree = { 0 };
         HRESULT UiaStatus = UiaObserve(Command->Server->Uia, Observed->UiaWindow.Handle, Options, &Tree);
@@ -720,15 +759,43 @@ DescribeElements(
         State = UiaStatus == HRESULT_FROM_WIN32(ERROR_TIMEOUT) || UiaStatus == COR_E_TIMEOUT ? L"timeout"
                 : UiaStatus == HRESULT_FROM_WIN32(ERROR_BUSY)                               ? L"busy"
                 : FAILED(UiaStatus)                                                        ? L"failed"
-                : Tree.Truncated                                                           ? L"truncated"
+                : Tree.TruncationReason != NULL                                            ? L"truncated"
                                                                                            : L"ok";
-        Hr = Data_JsonObjectSetBoolean(Factory, Result, L"uia_truncated", Tree.Truncated);
+        PCWSTR Reason = wcscmp(State, L"timeout") == 0 ? L"timeout" :
+            FAILED(UiaStatus) && UiaStatus != HRESULT_FROM_WIN32(ERROR_BUSY) ? L"uia_error" : Tree.TruncationReason;
+        Hr = Data_JsonObjectSetNumber(Factory, Result, L"uia_visited", Tree.Count);
         if (FAILED(Hr))
         {
             goto Exit;
         }
         for (ULONG Index = 0; Index < Observed->ElementCount; ++Index)
         {
+            UIA_ELEMENT* Item = &Observed->Elements[Index];
+            if (PageFound == FALSE && Item->WebDocument != FALSE && Item->Offscreen == FALSE && Item->Password == FALSE)
+            {
+                PageFound = TRUE;
+                Hr = Data_JsonObjectSetString(Factory, Result, L"page_title", Item->Name, (ULONG)wcslen(Item->Name));
+                // Use a document's provider value, never infer an address from page content or typed omnibox text.
+                if (SUCCEEDED(Hr) && Item->TextIsValue &&
+                    (_wcsnicmp(Item->Text, L"https://", 8) == 0 || _wcsnicmp(Item->Text, L"http://", 7) == 0))
+                {
+                    Hr = Data_JsonObjectSetString(Factory, Result, L"url", Item->Text, (ULONG)wcslen(Item->Text));
+                }
+                if (FAILED(Hr))
+                {
+                    goto Exit;
+                }
+            }
+            LONG Parent = Item->ParentIndex >= 0 ? Parents[Item->ParentIndex] : -1;
+            if ((*Role != 0 && Str_EqualIW(Role, Item->Role) == FALSE) ||
+                (*Name != 0 && Str_StrIW(Item->Name, Name) == NULL) ||
+                (Interactive && (Item->Enabled == FALSE || (Item->Focusable == FALSE && Item->Patterns == 0))))
+            {
+                Parents[Index] = Parent;
+                continue;
+            }
+            Parents[Index] = (LONG)Returned++;
+            Item->ParentIndex = Parent;
             Hr = BuildElement(Command, Observed, Index, &Value);
             if (FAILED(Hr))
             {
@@ -743,21 +810,11 @@ DescribeElements(
             Serialized = NULL;
             if (Used + Bytes > 2 * 1024 * 1024)
             {
-                Hr = Data_JsonObjectSetBoolean(Factory, Result, L"uia_truncated", TRUE);
-                if (FAILED(Hr))
-                {
-                    goto Exit;
-                }
-                Hr = Data_JsonObjectSetString(Factory, Result, L"uia_truncation_reason", L"json_byte_budget", 16);
-                if (FAILED(Hr))
-                {
-                    goto Exit;
-                }
+                Reason = L"json_byte_budget";
                 if (SUCCEEDED(UiaStatus))
                 {
                     State = L"truncated";
                 }
-                Observed->ElementCount = Index;
                 break;
             }
             Used += Bytes;
@@ -768,6 +825,27 @@ DescribeElements(
             }
             Value->lpVtbl->Release(Value);
             Value = NULL;
+        }
+        Hr = Data_JsonObjectSetBoolean(Factory, Result, L"uia_truncated", Reason != NULL);
+        if (SUCCEEDED(Hr) && Reason != NULL)
+        {
+            Hr = Data_JsonObjectSetString(Factory, Result, L"uia_truncation_reason", Reason, (ULONG)wcslen(Reason));
+            if (SUCCEEDED(Hr))
+            {
+                Hr = Data_JsonObjectSetNumber(Factory, Result, L"uia_max_nodes", Options->MaxNodes);
+            }
+            if (SUCCEEDED(Hr))
+            {
+                Hr = Data_JsonObjectSetNumber(Factory, Result, L"uia_max_depth", Options->MaxDepth);
+            }
+            if (SUCCEEDED(Hr) && Tree.Count != 0)
+            {
+                Hr = Data_JsonObjectSetNumber(Factory, Result, L"uia_reached_depth", Tree.ReachedDepth);
+            }
+        }
+        if (FAILED(Hr))
+        {
+            goto Exit;
         }
     }
     if (Value != NULL)
@@ -796,6 +874,31 @@ Exit:
     {
         Elements->lpVtbl->Release(Elements);
     }
+    return Hr;
+}
+
+static
+HRESULT
+InlineImage(
+    _In_ IJsonValueStatics* Factory,
+    _In_ IJsonObject* Result,
+    _In_ const CAPTURED_FRAME* Frame)
+{
+    const DWORD Flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+    if (Frame->PngLength > 8 * 1024 * 1024)
+    {
+        return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
+    }
+    DWORD Length = 4 * ((Frame->PngLength + 2) / 3) + 1;
+    PWSTR Text = (PWSTR)Mem_Alloc((SIZE_T)Length * sizeof(WCHAR));
+    if (Text == NULL)
+    {
+        return E_OUTOFMEMORY;
+    }
+    HRESULT Hr = CryptBinaryToStringW(Frame->Png, Frame->PngLength, Flags, Text, &Length)
+        ? Data_JsonObjectSetString(Factory, Result, L"png_base64", Text, Length)
+        : HRESULT_FROM_WIN32(Err_GetLastError());
+    Mem_Free(Text);
     return Hr;
 }
 
@@ -833,6 +936,8 @@ CuaObserve(
     IJsonValue* Value = NULL;
     INPUT_OBSERVATION Input = { 0 };
     PCWSTR Path = Options->OutFile;
+    LOGICAL Inline = CuaBoolean(&Command->Request->Parameters, CuaParamScreenshot, FALSE);
+    LOGICAL Capture = Inline || *Path != UNICODE_NULL;
     HWND UiaWindow;
     RECT UiaBounds = { 0 };
     LOGICAL GeometryKnown;
@@ -862,14 +967,14 @@ CuaObserve(
     Input.CaretGeometryKnown =
         Input.CaretRoot != NULL && SUCCEEDED(GetWindowCaptureBounds(Input.CaretRoot, &Input.CaretRootBounds));
     GeometryKnown = UiaWindow != NULL && SUCCEEDED(GetWindowCaptureBounds(UiaWindow, &UiaBounds));
-    if (*Path != UNICODE_NULL)
+    if (Capture)
     {
         ImageStatus = Observed->Window.Handle != NULL
             ? CaptureWindow(Observed->Window.Handle, Options->Backend,
                             Options->UiaOptions.TimeoutMs, &Observed->Frame)
             : CaptureDesktop(Options->Backend, Options->UiaOptions.TimeoutMs, &Observed->Frame);
     }
-    if (*Path == UNICODE_NULL || FAILED(ImageStatus))
+    if (Capture == FALSE || FAILED(ImageStatus))
     {
         Hr = MeasureFrame(Observed->Window.Handle, &Observed->Frame);
         if (FAILED(Hr))
@@ -887,16 +992,20 @@ CuaObserve(
     {
         goto Exit;
     }
-    if (*Path != UNICODE_NULL)
+    if (Capture)
     {
         if (SUCCEEDED(ImageStatus))
         {
-            ImageStatus = SaveImage(Path, Observed->Frame.Png, Observed->Frame.PngLength);
+            ImageStatus = Inline ? InlineImage(Factory, Result, &Observed->Frame) :
+                                   SaveImage(Path, Observed->Frame.Png, Observed->Frame.PngLength);
         }
         if (FAILED(ImageStatus))
         {
-            CuaFail(Command, ImageStatus, L"The requested PNG could not be captured or saved.");
-            ImageError = BuildErrorOutput(ImageStatus, "The requested PNG could not be captured or saved.");
+            PCWSTR Detail = ImageStatus == HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE)
+                ? L"Inline PNG exceeds 8 MiB. Inspect a window or use OutFile."
+                : L"The requested PNG could not be captured or delivered.";
+            CuaFail(Command, ImageStatus, Detail);
+            ImageError = BuildErrorOutput(ImageStatus, "%ls", Detail);
             if (ImageError == NULL)
             {
                 Hr = E_OUTOFMEMORY;
@@ -962,12 +1071,7 @@ CuaObserve(
     {
         goto Exit;
     }
-    Hr = BuildInteraction(Command, Observed, &Input, &Value);
-    if (FAILED(Hr))
-    {
-        goto Exit;
-    }
-    Hr = Data_JsonObjectSetValue(Result, L"interaction", Value);
+    Hr = BuildInteraction(Command, Observed, &Input, Result);
     if (FAILED(Hr))
     {
         goto Exit;
@@ -1007,7 +1111,7 @@ CuaInspect(
     CUA_INSPECT_OPTIONS Options = { 0 };
     CUA_WINDOW Window;
     PCWSTR Backend = CuaString(Parameters, CuaParamBackend, L"wgc");
-    LONG Timeout, MaxNodes;
+    LONG Timeout, MaxNodes, MaxDepth;
     HRESULT Hr;
     Hr = CuaOutputPath(Command, &Options.OutFile);
     if (FAILED(Hr))
@@ -1028,16 +1132,37 @@ CuaInspect(
     {
         goto Exit;
     }
-    Hr = CuaInteger(Command, CuaParamMaxNodes, 256, 1, 1024, &MaxNodes);
+    Hr = CuaInteger(Command, CuaParamMaxNodes, WUA_UIA_DEFAULT_NODES, 1, WUA_UIA_MAX_NODES, &MaxNodes);
     if (FAILED(Hr))
     {
         goto Exit;
+    }
+    Hr = CuaInteger(Command, CuaParamMaxDepth, WUA_UIA_DEFAULT_DEPTH, 0, WUA_UIA_MAX_DEPTH, &MaxDepth);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    if (CuaHas(Parameters, CuaParamProcess) && Window.Handle != NULL)
+    {
+        return CuaFail(Command, E_INVALIDARG, L"Process filters desktop windows; omit Handle.");
+    }
+    if (CuaHas(Parameters, CuaParamRoot))
+    {
+        if (Window.Handle == NULL)
+        {
+            return CuaFail(Command, E_INVALIDARG, L"Root requires the observed window Handle.");
+        }
+        Hr = CuaParseRuntimeId(Command, CuaParamRoot, Options.UiaOptions.RuntimeId, &Options.UiaOptions.RuntimeIdCount);
+        if (FAILED(Hr))
+        {
+            goto Exit;
+        }
     }
     Options.Handle = Window.Handle;
     Options.Backend = wcscmp(Backend, L"wgc") == 0 ? CaptureBackendWgc : CaptureBackendScreenGdi;
     Options.Uia = CuaBoolean(Parameters, CuaParamUia, TRUE);
     Options.UiaOptions.MaxNodes = MaxNodes;
-    Options.UiaOptions.MaxDepth = 12;
+    Options.UiaOptions.MaxDepth = MaxDepth;
     Options.UiaOptions.TimeoutMs = Timeout;
     Hr = CuaObserve(Command, &Options);
 Exit:

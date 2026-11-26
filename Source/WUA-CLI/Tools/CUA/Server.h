@@ -114,10 +114,9 @@ CuaHitTarget(
     _In_ POINT Point);
 LOGICAL
 CuaElementPoint(
-    _In_ const UIA_ELEMENT* Element,
-    _In_ const RECT* FrameBounds,
-    _In_reads_(Count) const RECT* Displays,
-    _In_ ULONG Count,
+    _In_ const RECT* Bounds,
+    _In_opt_ const POINT* Clickable,
+    _In_ const CAPTURED_FRAME* Frame,
     _Out_ POINT* Point);
 HRESULT
 CuaSetRectangle(
@@ -147,6 +146,12 @@ CuaOperate(
 HRESULT
 CuaSessionOperation(
     _Inout_ CUA_COMMAND* Command);
+HRESULT
+CuaParseRuntimeId(
+    _Inout_ CUA_COMMAND* Command,
+    _In_ CUA_PARAMETER Parameter,
+    _Out_writes_to_(WUA_UIA_MAX_RUNTIME_ID, *Count) LONG* RuntimeId,
+    _Out_ PULONG Count);
 HRESULT
 CuaAction(
     _Inout_ CUA_COMMAND* Command);

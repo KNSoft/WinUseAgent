@@ -1,18 +1,5 @@
 ﻿#include "pch.h"
 
-static PWSTR Program;
-static PWSTR Level;
-static PWSTR Arguments;
-
-static WUA_COMMAND_PARAMETER Parameters[] = {
-    DEF_PARAMETER_ENTRY(Program, String, TRUE),
-    DEF_PARAMETER_ENTRY(Level, String, TRUE),
-    DEF_PARAMETER_ENTRY(Arguments, Arguments, FALSE)
-};
-
-static WUA_COMMAND_FN Command;
-WUA_COMMAND Run_Restrict = { Parameters, ARRAYSIZE(Parameters), &Command };
-
 static CONST SID AuthUsersSid = SID_AUTHENTICATED_USERS;
 static CONST SID_2 AdminsSid = SID_BUILTIN_ADMINISTRATORS;
 
@@ -60,11 +47,12 @@ CreateFilteredToken(
     return Status;
 }
 
-static
-_Function_class_(WUA_COMMAND_FN)
 _Ret_maybenull_
 IJsonObject*
-Command(VOID)
+RunRestrict(
+    _In_ PCWSTR Program,
+    _In_ PCWSTR Level,
+    _In_opt_ PCWSTR Arguments)
 {
     IJsonObject* j;
     LOGICAL DisableAuthUsers;

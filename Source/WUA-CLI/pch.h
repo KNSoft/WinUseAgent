@@ -17,18 +17,6 @@ typedef struct IUIAutomationElement IUIAutomationElement;
 
 #include "Utils/Utils.h"
 
-typedef struct _WUA_KV
-{
-    PCWSTR Key;
-    PVOID Value;
-} WUA_KV, *PWUA_KV;
-
-typedef
-_Function_class_(WUA_COMMAND_FN)
-_Ret_maybenull_
-IJsonObject*
-WUA_COMMAND_FN(VOID);
-
 typedef enum
 {
     WUA_Parameter_String = 0,   // PWSTR
@@ -58,10 +46,14 @@ typedef struct _WUA_COMMAND
 {
     PWUA_COMMAND_PARAMETER Parameters;
     ULONG ParameterCount;
-    WUA_COMMAND_FN* Func;
 } WUA_COMMAND, *PWUA_COMMAND;
 
 EXTERN_C_START
+
+_Ret_maybenull_ IJsonObject* FileRecycle(_In_ PCWSTR File);
+_Ret_maybenull_ IJsonObject* TextInspect(_In_ PCWSTR File);
+_Ret_maybenull_ IJsonObject* RunElevate(_In_ PCWSTR Program, _In_opt_ PCWSTR Arguments);
+_Ret_maybenull_ IJsonObject* RunRestrict(_In_ PCWSTR Program, _In_ PCWSTR Level, _In_opt_ PCWSTR Arguments);
 
 _Success_(return == NULL)
 _Ret_maybenull_

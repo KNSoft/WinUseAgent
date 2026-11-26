@@ -29,6 +29,17 @@ typedef enum _CUA_PARAMETER
     CuaParamWidth,
     CuaParamHeight,
     CuaParamShow,
+    CuaParamMaxDepth,
+    CuaParamRole,
+    CuaParamNameContains,
+    CuaParamOnlyInteractive,
+    CuaParamProcess,
+    CuaParamRoot,
+    CuaParamScreenshot,
+    CuaParamFile,
+    CuaParamProgram,
+    CuaParamLevel,
+    CuaParamArguments,
     CuaParamCount
 } CUA_PARAMETER;
 
@@ -88,8 +99,22 @@ typedef enum _CUA_METHOD
     CuaMethodInvoke,
     CuaMethodSetValue,
     CuaMethodToggle,
-    CuaMethodSelect
+    CuaMethodSelect,
+    CuaMethodElementClick,
+    CuaMethodFileRecycle,
+    CuaMethodFileInspect,
+    CuaMethodRunElevate,
+    CuaMethodRunRestrict,
+    CuaMethodCount
 } CUA_METHOD;
+
+typedef struct _CUA_METHOD_INFO
+{
+    CUA_METHOD Method;
+    PCWSTR Name, Tool, Command, Operation;
+    ULONGLONG Parameters, Required;
+    PCWSTR Description;
+} CUA_METHOD_INFO;
 
 typedef struct _CUA_REQUEST
 {
@@ -106,6 +131,29 @@ typedef struct _CUA_ERROR
 EXTERN_C_START
 
 extern const CUA_PARAMETER_INFO CuaParameterInfo[CuaParamCount];
+extern const WCHAR CuaKeyNames[];
+
+// Only routed tools accept a Windows session selector. Settings run in the caller.
+FORCEINLINE
+LOGICAL
+CuaAcceptsSession(
+    _In_ CUA_METHOD Method)
+{
+    return Method < CuaMethodFileRecycle && Method != CuaMethodSessionEnableChildSession;
+}
+
+_Ret_maybenull_
+const CUA_METHOD_INFO*
+CuaMethodInfo(
+    _In_ CUA_METHOD Method);
+
+// A Session output selects public MCP argument names/types. MAXDWORD means omitted.
+HRESULT
+CuaParseArguments(
+    _In_ IJsonValue* Value,
+    _Inout_ CUA_REQUEST* Request,
+    _Inout_ CUA_ERROR* Error,
+    _Out_opt_ DWORD* Session);
 
 PCWSTR
 CuaMethodName(

@@ -1,5 +1,7 @@
 # GUI integration tests
 
+`pwsh -File Mcp.Tests.ps1 -Executable <WUA-CLI.exe>` tests the actual stdio handshake, discovery, notification silence, framing, typed calls, errors and EOF. By default it uses a temporary file and starts no Worker. Inside a disposable VM only, add `-FixtureHandle <hex>` to check the inline PNG and failed-action observation against a live test window.
+
 Run input tests in a disposable VM's interactive session, never on the physical host or a desktop in active human use. Tests create their own GUI and independently verify received messages, text, focus, coordinates, process identity and session lifecycle. An elevated runner is needed for cross-session fault injection.
 
 ```powershell
@@ -21,4 +23,4 @@ DPI tests compare caret coordinates against an oracle in the target's UI thread 
 
 `CuaPaths.Tests.ps1 -Executable <exe> -ArtifactDirectory <directory>` validates paths longer than MAX_PATH with Unicode names: ordinary DOS, extended DOS and relative paths for Text Inspect, PNG output and File Recycle. It checks independently generated text bytes, decodes saved PNGs and verifies the Recycle Bin's new $I metadata plus matching $R bytes. Evidence remains under a unique directory. Run it only in a disposable VM's interactive session.
 
-Add `-TestLocate` only when linked against the locally fixed MLE Shell_LocateItem; official 1.0.13-beta still has a MAX_PATH overflow. This test matches file IDs to verify actual Explorer selection for short, long, extended and caller-relative paths; it also checks directories, trailing separators and a drive root. Targets are prepared before opening their directory so selection tests do not depend on Explorer updating an existing view. Stop the test-owned Worker before changing binaries; its executable must match this runner's build. These switches belong to the test script, not the public harness.
+The optional `-TestLocate` long-path suite is for the future fixed MLE build after removing the guard in Locate.c. Official 1.0.13-beta uses a MAX_PATH buffer: the released harness rejects longer resolved Locate paths before calling MLE. The suite matches file IDs for short, long, extended and caller-relative paths, directories, trailing separators and a drive root. Targets are prepared before opening their directory so selection tests do not depend on Explorer updating an existing view. Stop the test-owned Worker before changing binaries; its executable must match this runner's build.
