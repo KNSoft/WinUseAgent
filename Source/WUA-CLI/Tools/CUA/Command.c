@@ -60,13 +60,13 @@ static const CUA_METHOD_INFO Methods[] = {
     { CuaMethodSessionEnableChildSession, L"session.enable_child_session", L"CUA", L"Session",
         L"EnableChildSession", 0, 0, L"Change machine settings for Windows child logon sessions; may prompt for UAC." },
     { CuaMethodSessionList, L"session.list", L"CUA", L"Session", L"List", 0, 0,
-        L"List Windows logon sessions, their IDs and child desktop readiness." },
+        L"List Windows logon sessions; session=Sandbox checks the explicitly created Windows Sandbox." },
     { CuaMethodSessionCreateChild, L"session.create_child", L"CUA", L"Session", L"CreateChild",
         P(Width) | P(Height) | P(Show), 0, L"Create or reuse a child Windows desktop and return its session ID." },
     { CuaMethodSessionPreview, L"session.preview", L"CUA", L"Session", L"Preview", P(Session) | P(Show),
         P(Session) | P(Show), L"Show or hide the preview of an owned child desktop." },
     { CuaMethodSessionDestroy, L"session.destroy", L"CUA", L"Session", L"Destroy", P(Session), P(Session),
-        L"Log off an owned child desktop and end its applications." },
+        L"End an owned child desktop or discard the explicitly created Windows Sandbox." },
     { CuaMethodClick, L"click", L"CUA", L"Mouse", L"Click", TARGET | XY | P(Button), XY,
         L"Click pixels from the latest screenshot of this same handle and session. Prefer element_click for a UIA target." },
     { CuaMethodDoubleClick, L"double_click", L"CUA", L"Mouse", L"DoubleClick", TARGET | XY | P(Button), XY,
@@ -99,7 +99,9 @@ static const CUA_METHOD_INFO Methods[] = {
     { CuaMethodRunElevate, L"run_elevate", L"Run", L"Elevate", L"", P(Program) | P(Arguments), P(Program),
         L"Launch a program in the caller's session with Windows runas (UAC). Does not wait for its output." },
     { CuaMethodRunRestrict, L"run_restrict", L"Run", L"Restrict", L"", P(Program) | P(Level) | P(Arguments),
-        P(Program) | P(Level), L"Launch a program with a restricted token in the caller's Windows session." }
+        P(Program) | P(Level), L"Launch a program with a restricted token in the caller's Windows session." },
+    { CuaMethodSessionCreateSandbox, L"session.create_sandbox", L"CUA", L"Session", L"CreateSandbox", 0, 0,
+        L"Explicitly create or reuse WUA's Windows Sandbox. Wait for guest desktop readiness, then use session=Sandbox." }
 };
 _STATIC_ASSERT(ARRAYSIZE(Methods) == CuaMethodCount);
 _STATIC_ASSERT(CuaParamCount <= 64);
@@ -380,7 +382,7 @@ CuaParseArguments(
     _In_ IJsonValue* Value,
     _Inout_ CUA_REQUEST* Request,
     _Inout_ CUA_ERROR* Error,
-    _Out_opt_ DWORD* Session)
+    _Out_opt_ CUA_ROUTE* Route)
 {
     IJsonObject* Object = NULL;
     IJsonPairIterable* Iterable = NULL;
@@ -390,9 +392,9 @@ CuaParseArguments(
     HSTRING Key = NULL;
     boolean More;
     HRESULT Hr;
-    if (Session != NULL)
+    if (Route != NULL)
     {
-        *Session = MAXDWORD;
+        *Route = (CUA_ROUTE){ MAXDWORD, FALSE };
     }
     Hr = Value->lpVtbl->GetObject(Value, &Object);
     if (FAILED(Hr))
@@ -436,7 +438,7 @@ CuaParseArguments(
                 break;
             }
         }
-        if (Index == CuaParamCount || (Session != NULL && CuaParameterInfo[Index].Private &&
+        if (Index == CuaParamCount || (Route != NULL && CuaParameterInfo[Index].Private &&
             Index != CuaParamScreenshot && Index != CuaParamSession))
         {
             Hr = RequestError(Error, L"Unknown command parameter. Use the tool's input schema or Help.");
@@ -447,17 +449,29 @@ CuaParseArguments(
         {
             goto Exit;
         }
-        if (Index == CuaParamSession && Session != NULL)
+        if (Index == CuaParamSession && Route != NULL)
         {
             DOUBLE Number;
-            Hr = Item->lpVtbl->GetNumber(Item, &Number);
-            if (FAILED(Hr) || !isfinite(Number) || floor(Number) != Number || Number < 0 || Number >= MAXDWORD ||
-                !CuaAcceptsSession(Request->Method))
+            HSTRING Text = NULL;
+            if (CuaAcceptsSession(Request->Method) == FALSE)
             {
-                Hr = RequestError(Error, L"Session must be an accepted numeric Windows logon session ID.");
+                Hr = RequestError(Error, L"This tool does not accept Session.");
                 goto Exit;
             }
-            *Session = (DWORD)Number;
+            if (SUCCEEDED(Item->lpVtbl->GetNumber(Item, &Number)) && isfinite(Number) &&
+                floor(Number) == Number && Number >= 0 && Number < MAXDWORD)
+            {
+                Route->SessionId = (DWORD)Number;
+            } else if (SUCCEEDED(ReadString(Item, &Text)))
+            {
+                Route->Sandbox = wcscmp(_Inline_WindowsGetStringRawBuffer(Text, NULL), L"Sandbox") == 0;
+                _Inline_WindowsDeleteString(Text);
+            }
+            if (Route->SessionId == MAXDWORD && Route->Sandbox == FALSE)
+            {
+                Hr = RequestError(Error, L"Session must be a numeric Windows logon session ID or \"Sandbox\".");
+                goto Exit;
+            }
         } else
         {
             Hr = CuaReadParameter(Item, (CUA_PARAMETER)Index, &Request->Parameters);

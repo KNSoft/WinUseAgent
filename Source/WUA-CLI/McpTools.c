@@ -57,6 +57,7 @@ static
 PCSTR
 ParameterSchema(
     _In_ CUA_PARAMETER Id,
+    _In_ CUA_METHOD Method,
     _In_ LOGICAL Cli)
 {
     switch (Id)
@@ -64,6 +65,12 @@ ParameterSchema(
     case CuaParamHandle:
         return "{\"type\":\"string\",\"description\":\"Hex window_handle. Omit or use '0' for desktop where allowed.\"}";
     case CuaParamSession:
+        if (CuaAcceptsSandbox(Method) != FALSE)
+        {
+            return "{\"oneOf\":[{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967294},"
+                   "{\"type\":\"string\",\"const\":\"Sandbox\"}],"
+                   "\"description\":\"Windows logon ID or Sandbox after CreateSandbox. Omit for caller's desktop.\"}";
+        }
         return "{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967294,"
                "\"description\":\"Windows logon session ID. Omit for caller's desktop.\"}";
     case CuaParamRuntimeId:
@@ -82,7 +89,8 @@ ParameterSchema(
     case CuaParamProcess:
         return "{\"type\":\"string\",\"description\":\"Filter desktop windows by executable basename, e.g. chrome.exe.\"}";
     case CuaParamPath:
-        return "{\"type\":\"string\",\"description\":\"File or directory to select. Resolved path must be shorter than 260 characters.\"}";
+        return "{\"type\":\"string\",\"description\":\"File or directory to select. Use an absolute guest path for Sandbox. "
+               "Resolved path must be shorter than 260 characters.\"}";
     case CuaParamOnlyInteractive:
         return "{\"type\":\"boolean\",\"description\":\"Only enabled, focusable or actionable UIA elements.\"}";
     case CuaParamOutFile:
@@ -165,7 +173,7 @@ DescribeTool(
             continue;
         }
         PCWSTR Key = Cli ? Param->CliName : Param->Name;
-        PCSTR Json = ParameterSchema(Id, Cli);
+        PCSTR Json = ParameterSchema(Id, Info->Method, Cli);
         MCP_TRY(Data_JsonParseUtf8(Json, (ULONG)strlen(Json), &Value));
         if (Id == CuaParamKeys)
         {

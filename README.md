@@ -23,7 +23,15 @@ WUA-CLI.exe CUA Mouse Operation=Click Handle=<hex> X=120 Y=80
 WUA-CLI.exe CUA Text Handle=<hex> "Text=hello"
 ```
 
-Session/ChildSession means a Windows logon session (desktop), not an AI subagent conversation. Omit `Session` for the caller's Windows session, or specify a Windows session ID. Omit `Handle` or use `0` for the desktop; a hexadecimal handle selects a window. Coordinates belong to that screenshot, starting at its upper-left corner. Window screenshots include the nonclient area.
+Omit `Session` for the caller's desktop, use a numeric Windows logon session ID for a child desktop, or use `Sandbox` for WUA's Windows Sandbox. **Create the sandbox explicitly first** (Windows 11 24H2+ with Windows Sandbox and `wsb.exe` installed):
+
+```powershell
+WUA-CLI.exe CUA Session CreateSandbox
+WUA-CLI.exe CUA Inspect Session=Sandbox OutFile=sandbox.png
+WUA-CLI.exe CUA Session Destroy Session=Sandbox
+```
+
+In MCP, call `cua_session_create_sandbox {}` then `cua_inspect {"session":"Sandbox","screenshot":true}`. A missing or closed sandbox returns an error. Handles and coordinates belong to the observed desktop/window; window screenshots include the nonclient area. `ChildSession` means a Windows logon session, not an AI subagent conversation.
 
 Read the [agent workflow](Source/WUA-CLI/AGENTS.md) and [tool reference](Source/WUA-CLI/Tools/CUA/README.md). `OutFile` requests a PNG at the specified path. Without it, inspection returns information without taking a screenshot.
 

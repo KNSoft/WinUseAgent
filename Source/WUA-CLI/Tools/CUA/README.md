@@ -10,7 +10,7 @@ The same exe without arguments serves MCP over stdio. [Client configuration](../
 
 | Parameter | Meaning |
 | --- | --- |
-| `Session` | Omit for the caller's Windows session, or use a numeric Windows session ID from List/CreateChild. |
+| `Session` | Omit for the caller's desktop, use a numeric Windows session ID, or select `Sandbox` after CreateSandbox. |
 | `Handle` | Hexadecimal window handle from Inspect's `window_handle`. Omit or use 0 for the desktop where supported. |
 | `OutFile` | Request a PNG at this path. Relative paths resolve in the caller's directory. Without it, return information without taking a screenshot. |
 
@@ -86,7 +86,9 @@ WUA-CLI.exe CUA Element Operation=Select Handle=<hex> RuntimeId=<runtime-id>
 
 ## Sessions
 
-Session and ChildSession denote Windows logon desktops, not agent conversations. CreateChild needs an **elevated parent Worker**, since that process starts the child Worker. An unelevated client may use an already elevated parent Worker. If elevation is required, launch from an administrator terminal; restarting only the client does not replace an existing non-elevated Worker. Do not stop a Worker that owns an in-use child.
+### Windows child sessions
+
+Numeric sessions denote Windows logon desktops. CreateChild needs an **elevated parent Worker**, since that process starts the child Worker. An unelevated client may use an already elevated parent Worker. If elevation is required, launch from an administrator terminal; restarting only the client does not replace an existing non-elevated Worker. Do not stop a Worker that owns an in-use child.
 
 ```powershell
 WUA-CLI.exe CUA Session CreateChild Width=1600 Height=900 Show=false
@@ -103,6 +105,12 @@ Workers start hidden under the same account. Standard accounts operate directly;
 
 `CUA Session EnableChildSession` optionally enables Windows child sessions, localhost credential delegation and password login. It reports each setting's applied/changed/error status and tries UAC if an administrator account needs write access. CreateChild never changes these settings automatically. Windows may still show a credential prompt: guide the user to enter their password in that system window. The CLI accepts no password and saves none. See [machine settings](../../../../notice.md).
 
+### Windows Sandbox
+
+`CUA Session CreateSandbox` (`cua_session_create_sandbox {}`) starts and connects a Windows Sandbox and waits for its guest Worker and graphics desktop. It requires Windows Sandbox and [wsb.exe](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) on Windows 11 24H2 or later. In MCP use the returned string `id` as `session`, e.g. `{"session":"Sandbox"}`. A second explicit CreateSandbox reuses a ready instance.
+
+`Session=Sandbox` is accepted by Inspect, Window, Mouse, Keys, Text, Element, Run Locate, Session List and Session Destroy. Only CreateSandbox starts a sandbox. `OutFile` is on the **host**, relative to the caller; `Run Locate` takes an **absolute guest path**. The sandbox has its own apps and files. Clipboard redirection is disabled. `Session List Session=Sandbox` checks guest readiness; unqualified List enumerates Windows logon sessions. Destroy (or closing the sandbox) discards the guest. If creation was interrupted, use `Session Destroy Session=Sandbox` before creating another instance.
+
 ## Other tools
 
 | Command | Parameters |
@@ -113,4 +121,4 @@ Workers start hidden under the same account. Standard accounts operate directly;
 | `Text Inspect` | `File=<path>`; size, encoding, BOM and line endings |
 | `File Recycle` | `File=<path>`; move to Recycle Bin |
 
-Only Run Locate accepts Session. Run Elevate and Run Restrict start programs in the caller's session; for another desktop, use that session's input (e.g. WIN+R). Relative Locate paths resolve in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. Files are on the same machine in all sessions. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.
+Only Run Locate accepts Session. Run Elevate and Run Restrict start programs in the caller's session; for another desktop, use that session's input (e.g. WIN+R). Outside Sandbox, relative Locate paths resolve in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.

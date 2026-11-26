@@ -141,6 +141,9 @@
     <ClCompile Include="Tools\CUA\Session.c">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Tools\CUA\Sandbox.c">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="Tools\CUA\Keys.c">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
@@ -219,6 +222,7 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="Mcp.h" />
     <ClInclude Include="Tools\CUA\Command.h" />
+    <ClInclude Include="Tools\CUA\Sandbox.h" />
     <ClInclude Include="Utils\Capture.h" />
     <ClInclude Include="Tools\CUA\ChildSession.h" />
     <ClInclude Include="Tools\CUA\Worker.h" />

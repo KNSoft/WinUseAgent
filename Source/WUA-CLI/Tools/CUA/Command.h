@@ -105,6 +105,7 @@ typedef enum _CUA_METHOD
     CuaMethodFileInspect,
     CuaMethodRunElevate,
     CuaMethodRunRestrict,
+    CuaMethodSessionCreateSandbox,
     CuaMethodCount
 } CUA_METHOD;
 
@@ -121,6 +122,12 @@ typedef struct _CUA_REQUEST
     CUA_METHOD Method;
     CUA_PARAMETERS Parameters;
 } CUA_REQUEST;
+
+typedef struct _CUA_ROUTE
+{
+    DWORD SessionId; // MAXDWORD when omitted.
+    LOGICAL Sandbox;
+} CUA_ROUTE;
 
 typedef struct _CUA_ERROR
 {
@@ -142,18 +149,28 @@ CuaAcceptsSession(
     return Method < CuaMethodFileRecycle && Method != CuaMethodSessionEnableChildSession;
 }
 
+FORCEINLINE
+LOGICAL
+CuaAcceptsSandbox(
+    _In_ CUA_METHOD Method)
+{
+    return (Method >= CuaMethodInspect && Method <= CuaMethodCloseWindow) ||
+           (Method >= CuaMethodClick && Method <= CuaMethodElementClick) ||
+           Method == CuaMethodSessionList || Method == CuaMethodSessionDestroy;
+}
+
 _Ret_maybenull_
 const CUA_METHOD_INFO*
 CuaMethodInfo(
     _In_ CUA_METHOD Method);
 
-// A Session output selects public MCP argument names/types. MAXDWORD means omitted.
+// A route output selects public MCP argument names/types.
 HRESULT
 CuaParseArguments(
     _In_ IJsonValue* Value,
     _Inout_ CUA_REQUEST* Request,
     _Inout_ CUA_ERROR* Error,
-    _Out_opt_ DWORD* Session);
+    _Out_opt_ CUA_ROUTE* Route);
 
 PCWSTR
 CuaMethodName(

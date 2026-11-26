@@ -2,6 +2,7 @@
 #include "Cli.h"
 #include "Server.h"
 #include "Transport.h"
+#include "Sandbox.h"
 #include "Worker.h"
 #include "../../Tests/TestHost.h"
 #include "../../Tests/TestRpc.h"
@@ -466,7 +467,8 @@ WuaCliMain(
     WUA_COMMAND Parsed = { Descriptors, 0 };
     CUA_PARAMETER ParameterIds[CuaParamCount];
     PWSTR Strings[CuaParamCount] = { 0 };
-    ULONG Session = NtCurrentPeb()->SessionId;
+    PWSTR Session = NULL;
+    CUA_ROUTE Route = { MAXDWORD };
     PWSTR Operation = L"";
     ULONG PublicCount;
     PWUA_COMMAND_PARAMETER Descriptor;
@@ -484,6 +486,10 @@ WuaCliMain(
 
     if (_wcsicmp(Tool, L"CUA") == 0 && Argc != 0)
     {
+        if (_wcsicmp(Argv[0], L"SandboxCall") == 0)
+        {
+            return Argc == 2 ? CuaSandboxGuest(Argv[1]) : E_INVALIDARG;
+        }
         if (_wcsicmp(Argv[0], L"TestRpc") == 0)
         {
             return TestRpcMain(Argc - 1, Argv + 1);
@@ -564,7 +570,7 @@ WuaCliMain(
         }
     }
     PublicCount = Parsed.ParameterCount;
-    Descriptors[Parsed.ParameterCount++] = (WUA_COMMAND_PARAMETER)DEF_PARAMETER_ENTRY(Session, IntU32, FALSE);
+    Descriptors[Parsed.ParameterCount++] = (WUA_COMMAND_PARAMETER)DEF_PARAMETER_ENTRY(Session, String, FALSE);
     if (_wcsicmp(Tool, L"CUA") == 0)
     {
         if (_wcsicmp(Command, L"Mouse") == 0 || _wcsicmp(Command, L"Element") == 0)
@@ -612,7 +618,18 @@ WuaCliMain(
             Request.Parameters.Present |= 1ull << Parameter;
         }
     }
-    Hr = WuaCall(&Request, Descriptors[PublicCount].SizeOfBuffer == 0 ? &Session : NULL, &Reply);
+    if (Session != NULL)
+    {
+        Route.Sandbox = Str_EqualIW(Session, L"Sandbox");
+        if (Route.Sandbox == FALSE && (*Session == 0 || Str_DecToUIntW(Session, &Route.SessionId) == FALSE ||
+                                       Route.SessionId == MAXDWORD))
+        {
+            Error.Status = Hr = E_INVALIDARG;
+            Str_CopyW(Error.Message, L"Session must be a numeric Windows logon session ID or Sandbox.");
+            goto Exit;
+        }
+    }
+    Hr = WuaCall(&Request, &Route, &Reply);
 Exit:
     if (FAILED(Hr) && SUCCEEDED(Initialized))
     {
@@ -638,13 +655,13 @@ Exit:
 HRESULT
 WuaCall(
     _Inout_ CUA_REQUEST* Request,
-    _In_opt_ const DWORD* Session,
+    _In_ const CUA_ROUTE* Route,
     _Outptr_ IJsonValue** Reply)
 {
     CUA_PARAMETERS* Params = &Request->Parameters;
     CUA_PARAMETER Parameter = CuaHas(Params, CuaParamOutFile) != FALSE ? CuaParamOutFile : CuaParamPath;
     DWORD OwnSession = NtCurrentPeb()->SessionId;
-    DWORD SessionId = Session != NULL ? *Session : OwnSession, ParentId;
+    DWORD SessionId = Route->SessionId != MAXDWORD ? Route->SessionId : OwnSession, ParentId;
     WCHAR SessionText[11];
     UNICODE_STRING Path, FullPath = { 0 };
     PWSTR Name;
@@ -655,8 +672,32 @@ WuaCall(
     NTSTATUS Status;
     HRESULT Hr;
     *Reply = NULL;
-    if (Session != NULL && CuaAcceptsSession(Request->Method) == FALSE &&
-        !(Request->Method == CuaMethodSessionEnableChildSession && *Session == OwnSession))
+    if (Route->Sandbox != FALSE || Request->Method == CuaMethodSessionCreateSandbox)
+    {
+        if ((Route->Sandbox != FALSE && CuaAcceptsSandbox(Request->Method) == FALSE) ||
+            Route->SessionId != MAXDWORD)
+        {
+            Hr = Error.Status = E_INVALIDARG;
+            Str_CopyW(Error.Message, L"This command does not accept this session selector.");
+            goto Exit;
+        }
+        if (Request->Method == CuaMethodSessionDestroy)
+        {
+            Hr = CuaSetString(Params, CuaParamSession, L"Sandbox");
+            if (FAILED(Hr))
+            {
+                goto Exit;
+            }
+        }
+        Hr = CuaValidateParameters(Request, &Error);
+        if (SUCCEEDED(Hr))
+        {
+            Hr = CuaSandboxCall(Request, Reply, &Error);
+        }
+        goto Exit;
+    }
+    if (Route->SessionId != MAXDWORD && CuaAcceptsSession(Request->Method) == FALSE &&
+        !(Request->Method == CuaMethodSessionEnableChildSession && SessionId == OwnSession))
     {
         Hr = E_INVALIDARG;
         Error.Status = Hr;
@@ -665,7 +706,7 @@ WuaCall(
     }
     if (Request->Method == CuaMethodSessionPreview || Request->Method == CuaMethodSessionDestroy)
     {
-        if (Session == NULL || WinStationGetParentSessionId(SessionId, &ParentId) == FALSE ||
+        if (Route->SessionId == MAXDWORD || WinStationGetParentSessionId(SessionId, &ParentId) == FALSE ||
             ParentId == MAXULONG || ParentId == SessionId)
         {
             Hr = E_INVALIDARG;

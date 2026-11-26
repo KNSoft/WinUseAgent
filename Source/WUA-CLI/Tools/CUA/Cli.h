@@ -7,7 +7,7 @@ EXTERN_C_START
 HRESULT
 WuaCall(
     _Inout_ CUA_REQUEST* Request,
-    _In_opt_ const DWORD* Session,
+    _In_ const CUA_ROUTE* Route,
     _Outptr_ IJsonValue** Reply);
 
 LOGICAL

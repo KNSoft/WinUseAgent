@@ -10,6 +10,9 @@
     <ClCompile Include="Tools\CUA\Session.c">
       <Filter>Tools\CUA</Filter>
     </ClCompile>
+    <ClCompile Include="Tools\CUA\Sandbox.c">
+      <Filter>Tools\CUA</Filter>
+    </ClCompile>
     <ClCompile Include="Tools\CUA\Keys.c">
       <Filter>Tools\CUA</Filter>
     </ClCompile>
@@ -79,6 +82,9 @@
     <ClInclude Include="pch.h" />
     <ClInclude Include="Mcp.h" />
     <ClInclude Include="Tools\CUA\Command.h">
+      <Filter>Tools\CUA</Filter>
+    </ClInclude>
+    <ClInclude Include="Tools\CUA\Sandbox.h">
       <Filter>Tools\CUA</Filter>
     </ClInclude>
     <ClInclude Include="Utils\Capture.h">

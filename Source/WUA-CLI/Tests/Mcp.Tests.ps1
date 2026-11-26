@@ -1,6 +1,6 @@
 ﻿# Stdio integration; no Worker or desktop input needed. Optional FixtureHandle is for a disposable VM only.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Executable, [string]$FixtureHandle)
+param([Parameter(Mandatory)][string]$Executable, [string]$FixtureHandle, [switch]$Sandbox)
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 $encoding = [Text.UTF8Encoding]::new($false)
@@ -53,6 +53,9 @@ try {
     Check ($props.max_depth.maximum -eq 64 -and $props.max_nodes.maximum -eq 1024 -and $null -eq $props.backend -and
         $click.inputSchema.required -contains 'runtime_id' -and $null -eq $click.inputSchema.properties.x -and
         $null -ne $props.screenshot -and -not $inspect.inputSchema.additionalProperties) 'Discover public typed schemas'
+    $create = $list | Where-Object name -eq cua_session_create_sandbox
+    Check ($null -ne $create -and $null -eq $create.inputSchema.properties.session -and
+        $props.session.oneOf.const -contains 'Sandbox') 'Discover explicit creation and the Sandbox selector'
     $help = & $exe Help Keys | ConvertFrom-Json
     Check ($help.ok -and $help.result.tools[0].inputSchema.properties.keys.description -match '\bWIN\b') 'Discover CLI keys offline'
     Check ((Request 2 'unknown').error.code -eq -32601) 'Unknown protocol method'
@@ -72,13 +75,17 @@ try {
     Check $err.result.isError 'Private RPC options are not MCP tools or arguments'
     $err = Request 'route' 'tools/call' @{name='cua_inspect';arguments=@{session=2000000000}}
     Check ($err.result.isError -and -not ($err.result.content[0].text | ConvertFrom-Json).ok) 'MCP refuses an unavailable Windows session without fallback'
+    $err = Request 'bad-selector' 'tools/call' @{name='cua_inspect';arguments=@{session='123'}}
+    Check ($err.result.isError -and $err.result.content[0].text -match 'numeric Windows logon session ID') 'Reject stringified numeric session IDs'
     $err = Request 7 'tools/call' @{name='text_inspect';arguments=@{file="$file.missing"}}
     Check ($err.result.isError -and ($err.result.content[0].text | ConvertFrom-Json).hresult -lt 0) 'Retain native tool errors'
     Write-Message ('x' * 1048577)
     Check ((Read-Reply).error.code -eq -32700) 'Drain oversized frame'
     Check ($null -ne (Request 8 ping).result) 'Respond immediately after oversized frame'
     if ($FixtureHandle) {
-        $picture = Request 9 'tools/call' @{name='cua_inspect';arguments=@{handle=$FixtureHandle;screenshot=$true}}
+        $target = @{handle=$FixtureHandle}
+        if ($Sandbox) { $target.session = 'Sandbox' }
+        $picture = Request 9 'tools/call' @{name='cua_inspect';arguments=($target + @{screenshot=$true})}
         $image = $picture.result.content[1]
         $obs = ($picture.result.content[0].text | ConvertFrom-Json).result
         $png = [Convert]::FromBase64String($image.data)
@@ -86,7 +93,7 @@ try {
         Check (-not $picture.result.isError -and $image.type -eq 'image' -and $image.mimeType -eq 'image/png' -and
             [BitConverter]::ToString($png,0,8) -eq '89-50-4E-47-0D-0A-1A-0A' -and $width -eq $obs.geometry.width -and
             $null -eq $obs.png_base64) 'MCP returns a real PNG block without duplicating it in text'
-        $failed = Request 10 'tools/call' @{name='cua_click';arguments=@{handle=$FixtureHandle;x=[int]$obs.geometry.width;y=0}}
+        $failed = Request 10 'tools/call' @{name='cua_click';arguments=($target + @{x=[int]$obs.geometry.width;y=0})}
         $errorData = $failed.result.content[0].text | ConvertFrom-Json
         Check ($failed.result.isError -and $errorData.result.geometry.width -eq $obs.geometry.width -and
             $errorData.details -match '0\.\.') 'Failed MCP action preserves range guidance and observation'

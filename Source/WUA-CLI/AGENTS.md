@@ -4,7 +4,7 @@
 
 Session/ChildSession is a Windows logon desktop, not an AI subagent conversation. MCP clients start the exe with no arguments. Discover the schema with `tools/list`; the corresponding examples below use CLI syntax (`Help <command>`). MCP uses snake_case arguments such as `runtime_id`; request a viewable image with `screenshot: true`.
 
-1. Omit `Session` for the caller's Windows session. For another session, copy its numeric `id` from `CUA Session List` or `CreateChild`.
+1. Omit `Session` for the caller's Windows session. For another Windows logon session, copy its numeric `id` from `CUA Session List` or `CreateChild`. For an isolated Windows Sandbox, first call `CUA Session CreateSandbox`; only after success use `Session=Sandbox` on every guest action.
 2. Start with `CUA Inspect`. Omit `Handle` or use `0` for the desktop. Add `OutFile=<png>` when an image is useful; without it, the result still includes windows, UIA and processed input context.
 3. Copy `window_handle` into `CUA Inspect Handle=<hex>` to inspect a window. Its screenshot includes the nonclient area. Use the coordinates in this window's result only with the same Handle.
 4. Prefer an advertised UIA pattern (`Select` works without a point), then `Element Operation=Click` by `RuntimeId`. For pixel-only targets use `Mouse Operation=Click` with a fresh point from the **same** session/handle; discard cached coordinates after text entry or layout changes. Do not convert screen, client or DPI coordinates.
@@ -45,6 +45,10 @@ The parent Worker needs administrative rights for CreateChild. Start from an ele
 CreateChild waits for login, desktop and Worker readiness; success returns the usable numeric session ID. It reuses an existing child with the same resolution and recovers its Worker internally while retaining the login. Preview and Destroy select an owned child by numeric ID. Hiding the preview preserves the session. Destroy or closing the preview ends it; use those actions only when the task calls for ending the session.
 
 Workers start hidden under the same account. Standard accounts operate directly. Administrator accounts try UAC elevation and UIAccess; failures retain available privileges. Selecting an unavailable session never falls back to the current session.
+
+## Windows Sandbox
+
+`CreateSandbox` returns `{"id":"Sandbox"}` when the guest is ready. CLI and MCP in the same host logon session share it. `CUA Session List Session=Sandbox` checks it. If closed, explicitly create a new sandbox before continuing. `CUA Session Destroy Session=Sandbox` discards the guest and its files. Use `OutFile` to save a screenshot to the caller, or MCP `screenshot:true` to see it directly.
 
 ## Results and other tools
 

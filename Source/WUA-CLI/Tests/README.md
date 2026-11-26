@@ -2,6 +2,8 @@
 
 `pwsh -File Mcp.Tests.ps1 -Executable <WUA-CLI.exe>` tests the actual stdio handshake, discovery, notification silence, framing, typed calls, errors and EOF. By default it uses a temporary file and starts no Worker. Inside a disposable VM only, add `-FixtureHandle <hex>` to check the inline PNG and failed-action observation against a live test window.
 
+`pwsh -File CuaSandbox.Tests.ps1 -Executable <exe> -AlternateExecutable <other-arch-exe> -ArtifactDirectory <directory> -DisposableSandbox` runs on a Windows Sandbox-capable host. It checks absence before creation, CLI/MCP cross-process routing, guest fixture input, PNG delivery, host save errors, external close, explicit re-creation and destruction. It refuses to claim a pre-existing WUA Sandbox.
+
 Run input tests in a disposable VM's interactive session, never on the physical host or a desktop in active human use. Tests create their own GUI and independently verify received messages, text, focus, coordinates, process identity and session lifecycle. An elevated runner is needed for cross-session fault injection.
 
 ```powershell

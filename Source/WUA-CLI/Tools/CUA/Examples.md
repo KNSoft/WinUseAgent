@@ -421,6 +421,18 @@ WUA-CLI.exe CUA Element Operation=Select Handle=00010234 "RuntimeId=42,66000,5"
 
 ## Session
 
+### 在 Windows 沙盒中操作
+
+```powershell
+WUA-CLI.exe CUA Session CreateSandbox
+# {"ok":true,"result":{"id":"Sandbox"}}
+WUA-CLI.exe CUA Inspect Session=Sandbox OutFile=guest.png
+WUA-CLI.exe CUA Session List Session=Sandbox
+WUA-CLI.exe CUA Session Destroy Session=Sandbox
+```
+
+MCP 同样先用 `cua_session_create_sandbox {}`，再用 `cua_inspect {"session":"Sandbox","screenshot":true}`。创建前或销毁后调用会报错。沙盒内的 HWND 从沙盒观察中复制；`guest.png` 则保存在调用方目录。销毁会丢弃沙盒内的数据。
+
 ### CreateChild
 
 等待登录、桌面及 Worker 就绪后才成功，返回可直接使用的 Windows Session ID。系统弹出凭据窗口时，指引用户在系统窗口输入密码；CLI 不接收密码。已有同分辨率 child 会被复用，内部有限恢复保留登录。
