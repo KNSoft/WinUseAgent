@@ -77,6 +77,16 @@ ParameterSchema(
     case CuaParamRuntimeId:
     case CuaParamRoot:
         return "{\"type\":\"string\",\"description\":\"Copy runtime_id from the same window's UIA observation.\"}";
+    case CuaParamAutomationId:
+        return "{\"type\":\"string\",\"minLength\":1,\"description\":\"Exact UIA automation_id; must match uniquely.\"}";
+    case CuaParamControlType:
+        return "{\"type\":\"integer\",\"minimum\":1,\"description\":\"Invariant UIA control_type from Inspect. Pair with exact name.\"}";
+    case CuaParamName:
+        return "{\"type\":\"string\",\"description\":\"Exact name (not a substring).\"}";
+    case CuaParamState:
+        return "{\"type\":\"string\",\"enum\":[\"present\",\"absent\",\"visible\",\"enabled\",\"text\"]}";
+    case CuaParamWaitMs:
+        return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":15000,\"description\":\"Bounded wait in milliseconds. Only probes are retried.\"}";
     case CuaParamMaxNodes:
         return "{\"type\":\"integer\",\"minimum\":1,\"maximum\":" STRINGIFY(WUA_UIA_MAX_NODES)
                ",\"default\":" STRINGIFY(WUA_UIA_DEFAULT_NODES) "}";
@@ -204,6 +214,16 @@ DescribeTool(
     MCP_TRY(Data_JsonObjectSetBoolean(Factory, Schema, L"additionalProperties", FALSE));
     MCP_TRY(McpSetChild(Schema, L"properties", Properties));
     MCP_TRY(McpSetChild(Schema, L"required", Required));
+    if (Info->Method >= CuaMethodInvoke && Info->Method <= CuaMethodElementClick)
+    {
+        PCSTR Alternatives = Cli ?
+            "[{\"required\":[\"runtimeid\"]},{\"required\":[\"automationid\"]},{\"required\":[\"controltype\",\"name\"]}]" :
+            "[{\"required\":[\"runtime_id\"]},{\"required\":[\"automation_id\"]},{\"required\":[\"control_type\",\"name\"]}]";
+        MCP_TRY(Data_JsonParseUtf8(Alternatives, (ULONG)strlen(Alternatives), &Value));
+        MCP_TRY(Data_JsonObjectSetValue(Schema, L"oneOf", Value));
+        Value->lpVtbl->Release(Value);
+        Value = NULL;
+    }
     MCP_TRY(McpSetChild(Object, L"inputSchema", Schema));
     Hr = Object->lpVtbl->QueryInterface(Object, &IID_IJsonValue, (PVOID*)Tool);
 Exit:

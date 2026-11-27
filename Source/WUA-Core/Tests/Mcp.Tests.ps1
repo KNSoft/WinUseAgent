@@ -51,13 +51,17 @@ try {
     $click = $list | Where-Object name -eq cua_element_click
     $props = $inspect.inputSchema.properties
     Check ($props.max_depth.maximum -eq 64 -and $props.max_nodes.maximum -eq 1024 -and $null -eq $props.backend -and
-        $click.inputSchema.required -contains 'runtime_id' -and $null -eq $click.inputSchema.properties.x -and
+        $click.inputSchema.required -contains 'handle' -and $click.inputSchema.oneOf.required -contains 'automation_id' -and
+        $null -eq $click.inputSchema.properties.x -and
         $null -ne $props.screenshot -and -not $inspect.inputSchema.additionalProperties) 'Discover public typed schemas'
     $create = $list | Where-Object name -eq cua_session_create_sandbox
     Check ($null -ne $create -and $null -eq $create.inputSchema.properties.session -and
         $props.session.oneOf.const -contains 'Sandbox') 'Discover explicit creation and the Sandbox selector'
     $keys = $list | Where-Object name -eq cua_keys
     Check ($keys.inputSchema.properties.keys.description -match '\bWIN\b') 'Discover supported keys over MCP'
+    Check (@($list | Where-Object name -in 'cua_wait_for','cua_control_status','app_list','app_launch').Count -eq 4) 'Discover waiting, control status and target-session apps'
+    $ambiguous = Request 'mixed-locator' 'tools/call' @{name='cua_invoke';arguments=@{handle='1';runtime_id='2';automation_id='ok'}}
+    Check ($ambiguous.result.isError -and $ambiguous.result.content[0].text -match 'exactly one locator') 'Reject mixed locators before starting a Worker'
     Check ((Request 2 'unknown').error.code -eq -32601) 'Unknown protocol method'
     Check ((Request 3 'tools/call' @{name='CUA Server';arguments=@{}}).error.code -eq -32602) 'Reject internal roles'
     [IO.File]::WriteAllBytes($file, [byte[]]@(65,13,10,66))

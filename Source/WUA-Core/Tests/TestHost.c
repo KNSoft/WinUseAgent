@@ -507,6 +507,21 @@ WindowProc(
         WriteReport(State);
         return TRUE;
     }
+    if (Message == WM_APP + 12 && WParam == 1)
+    {
+        // Re-render the button with a new HWND/runtime ID after the caller starts a semantic action.
+        DestroyWindow(State->Counter);
+        State->Counter = NULL;
+        SetTimer(Window, 2, 650, NULL);
+        return TRUE;
+    }
+    if (Message == WM_TIMER && WParam == 2)
+    {
+        KillTimer(Window, 2);
+        State->Counter = CreateWindowW(L"BUTTON", L"Increment counter", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                                       24, 92, 190, 38, Window, (HMENU)(ULONG_PTR)CounterId, GetModuleHandleW(NULL), NULL);
+        return 0;
+    }
     if (Message == WM_GETOBJECT && State->HangUia)
     {
         PS_DelayExec(10000);

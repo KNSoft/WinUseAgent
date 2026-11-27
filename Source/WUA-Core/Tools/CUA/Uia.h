@@ -39,6 +39,7 @@ typedef struct _UIA_ELEMENT
     POINT ClickablePoint;
     LONG ParentIndex;
     ULONG Patterns;
+    LONG ControlType;
     LOGICAL Enabled;
     LOGICAL Offscreen;
     LOGICAL Password;
@@ -63,12 +64,37 @@ typedef enum _UIA_ACTION
     UiaActionSetValue,
     UiaActionToggle,
     UiaActionSelect,
-    UiaActionClickPoint
+    UiaActionClickPoint,
+    UiaActionProbe
 } UIA_ACTION;
+
+// Own all request data: a provider may outlive the caller's deadline.
+typedef struct _UIA_LOCATOR
+{
+    LONG Id[WUA_UIA_MAX_RUNTIME_ID], Root[WUA_UIA_MAX_RUNTIME_ID];
+    ULONG IdCount, RootCount;
+    LONG ControlType; // Zero selects AutomationId; otherwise Match is the exact name.
+    LONG InputGeneration;
+    WCHAR Match[1025];
+} UIA_LOCATOR;
+
+typedef struct _UIA_SAMPLE
+{
+    LONG Matches; // -1 means the provider did not complete the query.
+    LOGICAL Enabled, Visible, TextMatches, TextKnown;
+    WCHAR Candidates[2][WUA_UIA_MAX_RUNTIME_ID * 12];
+} UIA_SAMPLE;
 
 typedef struct _UIA_CONTEXT UIA_CONTEXT;
 
 EXTERN_C_START
+
+ULONG
+UiaFormatId(
+    _In_reads_(Count) const LONG* Id,
+    _In_ ULONG Count,
+    _Out_writes_(Capacity) PWSTR Text,
+    _In_ ULONG Capacity);
 
 HRESULT
 UiaCreate(
@@ -91,11 +117,11 @@ HRESULT
 UiaAct(
     _Inout_ UIA_CONTEXT* Context,
     _In_ HWND Window,
-    _In_reads_(RuntimeIdCount) const LONG* RuntimeId,
-    _In_ ULONG RuntimeIdCount,
+    _In_ const UIA_LOCATOR* Locator,
     _In_ UIA_ACTION Action,
-    _In_ PCWSTR Value,
+    _In_opt_ PCWSTR Value,
     _In_ DWORD TimeoutMs,
-    _Out_opt_ POINT* Point);
+    _Out_opt_ POINT* Point,
+    _Out_ UIA_SAMPLE* Sample);
 
 EXTERN_C_END

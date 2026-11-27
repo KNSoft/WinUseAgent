@@ -32,7 +32,9 @@ typedef struct _CUA_INSPECT_OPTIONS
 typedef struct _CUA_SERVER
 {
     HANDLE Gate;
-    DWORD SessionId, HeldButtons;
+    DWORD SessionId;
+    volatile LONG HeldButtons;
+    LONG HeldGeneration;
     WCHAR Instance[CUA_GUID_CCH];
     CUA_SESSION_MANAGER* Sessions;
     UIA_CONTEXT* Uia;
@@ -46,9 +48,59 @@ typedef struct _CUA_COMMAND
     IJsonValueStatics2* NullFactory;
     IJsonValue *Result, *ClipboardError;
     CUA_ERROR Error;
+    LONG InputGeneration;
 } CUA_COMMAND;
 
 EXTERN_C_START
+
+VOID
+CuaControlStart(
+    _In_ CUA_SERVER* Server);
+VOID
+CuaControlStop(VOID);
+VOID
+CuaReleaseButtons(
+    _Inout_ CUA_SERVER* Server);
+LONG
+CuaInputGeneration(VOID);
+HRESULT
+CuaControlCheck(
+    _In_ LONG Expected);
+HRESULT
+CuaCheckInput(
+    _Inout_ CUA_COMMAND* Command);
+HRESULT
+CuaControlStatus(
+    _Inout_ CUA_COMMAND* Command);
+HRESULT
+CuaWindowList(
+    _Outptr_result_buffer_(*Count) HWND** Windows,
+    _Out_ PULONG Count);
+UINT
+CuaSendTagged(
+    _Inout_updates_(Count) INPUT* Inputs,
+    _In_ UINT Count);
+HRESULT
+CuaWaitFor(
+    _Inout_ CUA_COMMAND* Command);
+HRESULT
+CuaApp(
+    _Inout_ CUA_COMMAND* Command);
+int
+CuaOpenApp(
+    _In_ PCWSTR Name);
+HRESULT
+CuaLocator(
+    _Inout_ CUA_COMMAND* Command,
+    _Out_ UIA_LOCATOR* Locator);
+HRESULT
+CuaElementAction(
+    _Inout_ CUA_COMMAND* Command,
+    _In_ const CUA_WINDOW* Window,
+    _In_ const UIA_LOCATOR* Locator,
+    _In_ UIA_ACTION Operation,
+    _In_opt_ PCWSTR Value,
+    _Out_opt_ POINT* Point);
 
 HRESULT
 CuaServerCreate(
@@ -167,7 +219,7 @@ CuaMouseMove(
 HRESULT
 CuaSend(
     _Inout_ CUA_COMMAND* Command,
-    _In_reads_(Count) INPUT* Inputs,
+    _Inout_updates_(Count) INPUT* Inputs,
     _In_ UINT Count);
 HRESULT
 CuaKeyCode(

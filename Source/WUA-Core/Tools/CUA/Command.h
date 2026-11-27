@@ -40,6 +40,12 @@ typedef enum _CUA_PARAMETER
     CuaParamProgram,
     CuaParamLevel,
     CuaParamArguments,
+    CuaParamAutomationId,
+    CuaParamControlType,
+    CuaParamName,
+    CuaParamState,
+    CuaParamWaitMs,
+    CuaParamTitle,
     CuaParamCount
 } CUA_PARAMETER;
 
@@ -101,6 +107,10 @@ typedef enum _CUA_METHOD
     CuaMethodToggle,
     CuaMethodSelect,
     CuaMethodElementClick,
+    CuaMethodWaitFor,
+    CuaMethodControlStatus,
+    CuaMethodAppList,
+    CuaMethodAppLaunch,
     CuaMethodFileRecycle,
     CuaMethodFileInspect,
     CuaMethodRunElevate,
@@ -155,7 +165,7 @@ CuaAcceptsSandbox(
     _In_ CUA_METHOD Method)
 {
     return (Method >= CuaMethodInspect && Method <= CuaMethodCloseWindow) ||
-           (Method >= CuaMethodClick && Method <= CuaMethodElementClick) ||
+           (Method >= CuaMethodClick && Method <= CuaMethodAppLaunch) ||
            Method == CuaMethodSessionList || Method == CuaMethodSessionDestroy;
 }
 

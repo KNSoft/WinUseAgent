@@ -470,7 +470,10 @@ WuaTryInternalRole(
         return FALSE;
     }
     PCWSTR Role = Argv[2];
-    if (_wcsicmp(Role, L"Server") == 0)
+    if (_wcsicmp(Role, L"OpenApp") == 0)
+    {
+        *Status = Argc == 4 ? CuaOpenApp(Argv[3]) : E_INVALIDARG;
+    } else if (_wcsicmp(Role, L"Server") == 0)
     {
         *Status = Argc == 3 ? CuaServerMain() : E_INVALIDARG;
     } else if (_wcsicmp(Role, L"SandboxCall") == 0)

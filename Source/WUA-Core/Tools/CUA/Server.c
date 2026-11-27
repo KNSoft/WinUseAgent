@@ -128,6 +128,7 @@ CuaServerCreate(
     {
         goto Exit;
     }
+    CuaControlStart(Item);
     *Server = Item;
     Item = NULL;
 Exit:
@@ -136,13 +137,9 @@ Exit:
 }
 
 VOID
-CuaServerDestroy(
-    _In_opt_ CUA_SERVER* Server)
+CuaReleaseButtons(
+    _Inout_ CUA_SERVER* Server)
 {
-    if (Server == NULL)
-    {
-        return;
-    }
     const DWORD Flags[] = { MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_XUP,
                             MOUSEEVENTF_XUP };
     for (ULONG Index = 0; Index < ARRAYSIZE(Flags); ++Index)
@@ -156,9 +153,22 @@ CuaServerDestroy(
             {
                 Input.mi.mouseData = Index == 3 ? XBUTTON1 : XBUTTON2;
             }
-            NtUserSendInput(1, &Input, sizeof(Input));
+            CuaSendTagged(&Input, 1);
         }
     }
+    Server->HeldButtons = 0;
+}
+
+VOID
+CuaServerDestroy(
+    _In_opt_ CUA_SERVER* Server)
+{
+    if (Server == NULL)
+    {
+        return;
+    }
+    CuaControlStop();
+    CuaReleaseButtons(Server);
     if (Server->Uia != NULL)
     {
         UiaDestroy(Server->Uia);
@@ -238,6 +248,11 @@ HRESULT
 CuaInputDesktop(
     _Inout_ CUA_COMMAND* Command)
 {
+    HRESULT Hr = CuaCheckInput(Command);
+    if (FAILED(Hr))
+    {
+        return Hr;
+    }
     HDESK Desktop = NtUserOpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
     WCHAR Actual[256] = { 0 }, Current[256] = { 0 };
     ULONG Needed = 0;
@@ -600,11 +615,16 @@ Exit:
 HRESULT
 CuaSend(
     _Inout_ CUA_COMMAND* Command,
-    _In_reads_(Count) INPUT* Inputs,
+    _Inout_updates_(Count) INPUT* Inputs,
     _In_ UINT Count)
 {
+    HRESULT Hr = CuaCheckInput(Command);
+    if (FAILED(Hr))
+    {
+        return Hr;
+    }
     Err_SetLastError(ERROR_SUCCESS);
-    UINT Sent = NtUserSendInput(Count, Inputs, sizeof(INPUT));
+    UINT Sent = CuaSendTagged(Inputs, Count);
     DWORD Error = Err_GetLastError();
     if (Sent == Count)
     {
@@ -644,7 +664,7 @@ CuaSend(
         {
             continue;
         }
-        NtUserSendInput(1, &Release, sizeof(Release));
+        CuaSendTagged(&Release, 1);
     }
     return CuaFail(Command, Error != 0 ? HRESULT_FROM_WIN32(Error) : E_FAIL,
                    L"Windows accepted only part of the input sequence; do not replay it automatically.");
@@ -703,8 +723,16 @@ Dispatch(
         return Capabilities(Command);
     case CuaMethodInspect:
         return CuaInspect(Command);
+    case CuaMethodWaitFor:
+        return CuaWaitFor(Command);
+    case CuaMethodControlStatus:
+        return CuaControlStatus(Command);
+    case CuaMethodAppList:
+    case CuaMethodAppLaunch:
+        return CuaApp(Command);
     case CuaMethodLocate:
-        return CuaLocate(Command);
+        Hr = CuaCheckInput(Command);
+        return SUCCEEDED(Hr) ? CuaLocate(Command) : Hr;
     case CuaMethodActivate:
     case CuaMethodMinimize:
     case CuaMethodMaximize:
@@ -807,6 +835,7 @@ CuaExecute(
     *Reply = NULL;
     Command.Server = Server;
     Command.Request = Request;
+    Command.InputGeneration = CuaInputGeneration();
     Hr = Data_JsonGetValueFactory(&Command.Factory);
     if (FAILED(Hr))
     {
@@ -818,7 +847,18 @@ CuaExecute(
     {
         goto Exit;
     }
-    if (Request->Method != CuaMethodCapabilities && Request->Method != CuaMethodSessionList &&
+    CUA_METHOD Method = Request->Method;
+    if ((Method >= CuaMethodClick && Method <= CuaMethodElementClick) ||
+        (Method >= CuaMethodLocate && Method <= CuaMethodCloseWindow) || Method == CuaMethodAppLaunch)
+    {
+        Hr = CuaCheckInput(&Command);
+        if (FAILED(Hr))
+        {
+            goto Respond; // Do not queue an action during the user's control period.
+        }
+    }
+    if (Request->Method != CuaMethodCapabilities && Request->Method != CuaMethodWaitFor &&
+        Request->Method != CuaMethodControlStatus && Request->Method != CuaMethodSessionList &&
         Request->Method != CuaMethodSessionCreateChild && Request->Method != CuaMethodSessionPreview &&
         Request->Method != CuaMethodSessionDestroy)
     {
@@ -828,6 +868,10 @@ CuaExecute(
         {
             CuaFail(&Command, HRESULT_FROM_WIN32(ERROR_BUSY), L"The session is busy; this operation did not start.");
             goto Respond;
+        }
+        if (Server->HeldButtons != 0 && Server->HeldGeneration != CuaInputGeneration())
+        {
+            CuaReleaseButtons(Server);
         }
     }
     if (RpcServerTestCancel(NULL) == RPC_S_OK)

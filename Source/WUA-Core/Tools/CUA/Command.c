@@ -36,14 +36,21 @@ const CUA_PARAMETER_INFO CuaParameterInfo[CuaParamCount] = {
     { L"file", L"file", CuaStringParameter, FALSE },
     { L"program", L"program", CuaStringParameter, FALSE },
     { L"level", L"level", CuaStringParameter, FALSE },
-    { L"arguments", L"--", CuaStringParameter, FALSE }
+    { L"arguments", L"--", CuaStringParameter, FALSE },
+    { L"automation_id", L"automationid", CuaStringParameter, FALSE },
+    { L"control_type", L"controltype", CuaNumberParameter, FALSE },
+    { L"name", L"name", CuaStringParameter, FALSE },
+    { L"state", L"state", CuaStringParameter, FALSE },
+    { L"wait_ms", L"waitms", CuaNumberParameter, FALSE },
+    { L"title", L"title", CuaStringParameter, FALSE }
 };
 
 #define P(Name) CUA_PARAM_BIT(Name)
 #define IMAGE (P(OutFile) | P(Screenshot))
 #define TARGET (P(Handle) | IMAGE)
 #define XY (P(X) | P(Y))
-#define ELEMENT (P(Handle) | P(RuntimeId))
+#define LOCATOR (P(RuntimeId) | P(AutomationId) | P(ControlType) | P(Name) | P(Root))
+#define ELEMENT (P(Handle) | LOCATOR | P(WaitMs))
 #define OBSERVE (TARGET | P(Uia) | P(Backend) | P(Timeout) | P(MaxNodes) | P(MaxDepth) | \
                  P(Role) | P(NameContains) | P(OnlyInteractive) | P(Process) | P(Root))
 static const CUA_METHOD_INFO Methods[] = {
@@ -85,15 +92,23 @@ static const CUA_METHOD_INFO Methods[] = {
         L"Send a chord to current focus. An IME may consume Enter; prefer invoking the confirmation button." },
     { CuaMethodType, L"type", L"CUA", L"Text", L"", TARGET | P(Text) | P(TextMethod), P(Text),
         L"Enter literal text in the focused control, then check the returned observation." },
-    { CuaMethodInvoke, L"invoke", L"CUA", L"Element", L"Invoke", ELEMENT | IMAGE, ELEMENT,
+    { CuaMethodInvoke, L"invoke", L"CUA", L"Element", L"Invoke", ELEMENT | IMAGE, P(Handle),
         L"Invoke the observed element's UIA Invoke pattern." },
-    { CuaMethodSetValue, L"set_value", L"CUA", L"Element", L"SetValue", ELEMENT | IMAGE | P(Text), ELEMENT | P(Text),
+    { CuaMethodSetValue, L"set_value", L"CUA", L"Element", L"SetValue", ELEMENT | IMAGE | P(Text), P(Handle) | P(Text),
         L"Set the observed element's UIA Value directly. May bypass keyboard-driven edit behavior." },
-    { CuaMethodToggle, L"toggle", L"CUA", L"Element", L"Toggle", ELEMENT | IMAGE, ELEMENT, L"Toggle a UIA element." },
-    { CuaMethodSelect, L"select", L"CUA", L"Element", L"Select", ELEMENT | IMAGE, ELEMENT,
+    { CuaMethodToggle, L"toggle", L"CUA", L"Element", L"Toggle", ELEMENT | IMAGE, P(Handle), L"Toggle a UIA element." },
+    { CuaMethodSelect, L"select", L"CUA", L"Element", L"Select", ELEMENT | IMAGE, P(Handle),
         L"Select a UIA SelectionItem, including offscreen items. Some controls scroll it into view." },
-    { CuaMethodElementClick, L"element_click", L"CUA", L"Element", L"Click", ELEMENT | IMAGE, ELEMENT,
-        L"Physically click a visible UIA element by live runtime ID. No Invoke pattern or screenshot coordinates needed." },
+    { CuaMethodElementClick, L"element_click", L"CUA", L"Element", L"Click", ELEMENT | IMAGE, P(Handle),
+        L"Click one live element by runtime_id, automation_id, or control_type and exact name. Never replay input." },
+    { CuaMethodWaitFor, L"wait_for", L"CUA", L"WaitFor", L"", ELEMENT | P(State) | P(Text) | P(Title), P(State),
+        L"Wait for a window (handle or exact title) or a unique element in a window. Returns the last sample." },
+    { CuaMethodControlStatus, L"control_status", L"CUA", L"ControlStatus", L"", 0, 0,
+        L"Check whether recent user input is pausing desktop actions in the selected session." },
+    { CuaMethodAppList, L"app_list", L"App", L"List", L"", P(NameContains), 0,
+        L"Discover installed Start menu applications by localized display name in this session." },
+    { CuaMethodAppLaunch, L"app_launch", L"App", L"Launch", L"", P(Name) | P(Program) | P(Arguments), 0,
+        L"Open an app by exact Start menu name or absolute executable path as an ordinary user in this session." },
     { CuaMethodFileRecycle, L"file_recycle", L"File", L"Recycle", L"", P(File), P(File),
         L"Move a file to the Recycle Bin." },
     { CuaMethodFileInspect, L"text_inspect", L"Text", L"Inspect", L"", P(File), P(File),
@@ -109,6 +124,7 @@ static const CUA_METHOD_INFO Methods[] = {
 _STATIC_ASSERT(ARRAYSIZE(Methods) == CuaMethodCount);
 _STATIC_ASSERT(CuaParamCount <= 64);
 #undef ELEMENT
+#undef LOCATOR
 #undef XY
 #undef IMAGE
 #undef TARGET
@@ -675,6 +691,62 @@ CuaValidateParameters(
         CuaHas(&Request->Parameters, CuaParamOutFile))
     {
         return RequestError(Error, L"Choose screenshot for an inline image or outfile to save a PNG.");
+    }
+    const CUA_PARAMETERS* Args = &Request->Parameters;
+    LOGICAL Element = Request->Method >= CuaMethodInvoke && Request->Method <= CuaMethodElementClick;
+    LOGICAL Wait = Request->Method == CuaMethodWaitFor;
+    LOGICAL Id = CuaHas(Args, CuaParamRuntimeId), Automation = CuaHas(Args, CuaParamAutomationId);
+    LOGICAL Type = CuaHas(Args, CuaParamControlType), Name = CuaHas(Args, CuaParamName);
+    if (Element || Wait)
+    {
+        if (CuaNumber(Args, CuaParamWaitMs, 1) < 1 || CuaNumber(Args, CuaParamWaitMs, 1) > 15000)
+        {
+            return RequestError(Error, L"WaitMs must be in 1..15000.");
+        }
+        if (Wait && wcslen(CuaString(Args, CuaParamText, L"")) > 16384)
+        {
+            return RequestError(Error, L"WaitFor Text is limited to 16384 UTF-16 units.");
+        }
+        if (Element || Id || Automation || Type || Name || CuaHas(Args, CuaParamRoot))
+        {
+            if (CuaHas(Args, CuaParamHandle) == FALSE || Id + Automation + Type != 1 || Type != Name ||
+                (Id && CuaHas(Args, CuaParamRoot)) || CuaHas(Args, CuaParamTitle) ||
+                (Automation && *CuaString(Args, CuaParamAutomationId, L"") == 0) ||
+                (Type && CuaNumber(Args, CuaParamControlType, 0) <= 0))
+            {
+                return RequestError(Error, L"Use a window Handle and exactly one locator: RuntimeId, AutomationId, "
+                                            L"or ControlType + exact Name. Root scopes a semantic locator.");
+            }
+        } else if (CuaHas(Args, CuaParamHandle) == CuaHas(Args, CuaParamTitle) ||
+                   (CuaHas(Args, CuaParamTitle) && *CuaString(Args, CuaParamTitle, L"") == 0))
+        {
+            return RequestError(Error, L"Window waits need exactly one nonzero Handle or nonempty exact Title.");
+        }
+        if (Wait)
+        {
+            PCWSTR State = CuaString(Args, CuaParamState, L"");
+            LOGICAL Text = Str_EqualIW(State, L"text");
+            if ((Text && !(Id || Automation || Type)) || Text != CuaHas(Args, CuaParamText) ||
+                !(Text || Str_EqualIW(State, L"present") || Str_EqualIW(State, L"absent") ||
+                  Str_EqualIW(State, L"visible") || Str_EqualIW(State, L"enabled")))
+            {
+                return RequestError(Error, L"State must be present, absent, visible, enabled, or text "
+                                            L"(requires an element locator and exact Text).");
+            }
+        }
+    } else if (Request->Method == CuaMethodAppLaunch)
+    {
+        PCWSTR Program = CuaString(Args, CuaParamProgram, L"");
+        PCWSTR DrivePath = wcsncmp(Program, L"\\\\?\\", 4) == 0 ? Program + 4 : Program;
+        PCWSTR Extension = wcsrchr(DrivePath, L'.');
+        if (Name == CuaHas(Args, CuaParamProgram) ||
+            (Name && (*CuaString(Args, CuaParamName, L"") == 0 || CuaHas(Args, CuaParamArguments))) ||
+            (!Name && (RtlDetermineDosPathNameType_U(DrivePath) != RtlPathTypeDriveAbsolute ||
+                       Extension == NULL || Str_EqualIW(Extension, L".exe") == FALSE)))
+        {
+            return RequestError(Error, L"Specify an exact app Name or an absolute drive path to an .exe Program; "
+                                        L"arguments require Program.");
+        }
     }
     return S_OK;
 }

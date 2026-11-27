@@ -233,12 +233,12 @@ MouseSequence(
             Release.type = INPUT_MOUSE;
             Release.mi.dwFlags = Up;
             Release.mi.mouseData = Data;
-            Dragging = TRUE;
             Hr = CuaSend(Command, Inputs, Count);
             if (FAILED(Hr))
             {
                 goto Exit;
             }
+            Dragging = TRUE;
             for (LONG Step = 1; Step <= 20; ++Step)
             {
                 PS_DelayExec(Duration / 20);
@@ -295,6 +295,7 @@ MouseSequence(
     }
     if (Method == CuaMethodDown)
     {
+        Command->Server->HeldGeneration = Command->InputGeneration;
         Command->Server->HeldButtons |= Mask;
     } else if (Method == CuaMethodUp)
     {
@@ -303,7 +304,7 @@ MouseSequence(
 Exit:
     if (Dragging != FALSE)
     {
-        NtUserSendInput(1, &Release, sizeof(Release));
+            CuaSendTagged(&Release, 1);
     }
     return Hr;
 }
@@ -316,8 +317,8 @@ CuaAction(
     const CUA_PARAMETERS* Parameters = &Command->Request->Parameters;
     CUA_WINDOW Window = { 0 };
     CAPTURED_FRAME Frame;
-    LONG RuntimeId[WUA_UIA_MAX_RUNTIME_ID], Delta = 120, Duration = 300;
-    ULONG RuntimeIdCount = 0;
+    UIA_LOCATOR Locator;
+    LONG Delta = 120, Duration = 300;
     WORD Keys[CUA_MAX_KEYS] = { 0 };
     DWORD Down = MOUSEEVENTF_LEFTDOWN, Up = MOUSEEVENTF_LEFTUP, Data = 0, Mask = 1;
     LOGICAL Mouse = Method >= CuaMethodClick && Method <= CuaMethodUp;
@@ -423,7 +424,7 @@ CuaAction(
         {
             return CuaFail(Command, E_INVALIDARG, L"Element requires a window Handle.");
         }
-        Hr = CuaParseRuntimeId(Command, CuaParamRuntimeId, RuntimeId, &RuntimeIdCount);
+        Hr = CuaLocator(Command, &Locator);
         if (FAILED(Hr))
         {
             goto Exit;
@@ -441,9 +442,8 @@ CuaAction(
                                : Method == CuaMethodSetValue ? UiaActionSetValue
                                : Method == CuaMethodToggle   ? UiaActionToggle
                                                              : UiaActionSelect;
-        Hr = UiaAct(Command->Server->Uia, Window.Handle, RuntimeId, RuntimeIdCount, Operation, Text,
-            WUA_UIA_DEFAULT_TIMEOUT_MS, NULL);
-        if (FAILED(Hr))
+        Hr = CuaElementAction(Command, &Window, &Locator, Operation, Method == CuaMethodSetValue ? Text : NULL, NULL);
+        if (FAILED(Hr) && SUCCEEDED(Command->Error.Status))
         {
             CuaFail(Command, Hr, L"The UIA action failed or timed out; inspect before retrying.");
         }
@@ -469,12 +469,14 @@ CuaAction(
         }
         if (Method == CuaMethodElementClick)
         {
-            Hr = UiaAct(Command->Server->Uia, Window.Handle, RuntimeId, RuntimeIdCount, UiaActionClickPoint, L"",
-                        WUA_UIA_DEFAULT_TIMEOUT_MS, &Point);
+            Hr = CuaElementAction(Command, &Window, &Locator, UiaActionClickPoint, NULL, &Point);
             if (FAILED(Hr))
             {
-                CuaFail(Command, Hr, L"No verified visible point for this runtime_id. Inspect again; "
-                                      L"for an offscreen item with patterns.select, use Element Select.");
+                if (SUCCEEDED(Command->Error.Status))
+                {
+                    CuaFail(Command, Hr, L"No verified visible point. Inspect again; "
+                                          L"for an offscreen item with patterns.select, use Element Select.");
+                }
                 goto Exit;
             }
         } else

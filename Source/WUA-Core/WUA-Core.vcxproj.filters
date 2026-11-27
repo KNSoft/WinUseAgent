@@ -16,6 +16,9 @@
     <ClCompile Include="Tools\CUA\Keys.c">
       <Filter>Tools\CUA</Filter>
     </ClCompile>
+    <ClCompile Include="Tools\CUA\Control.c"><Filter>Tools\CUA</Filter></ClCompile>
+    <ClCompile Include="Tools\CUA\Wait.c"><Filter>Tools\CUA</Filter></ClCompile>
+    <ClCompile Include="Tools\Run\App.c"><Filter>Tools\Run</Filter></ClCompile>
     <ClCompile Include="Utils\Capture.cpp">
       <Filter>Utils</Filter>
     </ClCompile>

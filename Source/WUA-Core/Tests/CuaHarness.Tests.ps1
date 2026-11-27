@@ -834,6 +834,15 @@ try {
     $null = Invoke-Tool @('CUA','Element','Operation=Select',"Handle=$script:windowHandle",
         "RuntimeId=$($choice.runtime_id)")
     $null = Wait-Fixture { param($value) $value.selection -eq 1 } 'UIA Select changes the standard listbox selection'
+    # The native listbox provider can perform Select by injecting its own untagged input.
+    # Observe the Worker becoming available before starting a different action; never replay Select.
+    $idle = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $control = (Invoke-Tool @('CUA','ControlStatus')).result
+        if ($control.state -eq 'ready') { break }
+        if ($control.state -ne 'user' -or $idle.ElapsedMilliseconds -gt 5000) { throw 'Test desktop is not idle' }
+        Start-Sleep -Milliseconds ([Math]::Max(20, $control.remaining_ms))
+    } while ($true)
     $null = Invoke-Tool @('CUA','Window','Action=Activate',"Handle=$($state.hwnd)")
     Assert-Condition ([WuaCuaFixtureNative]::GetForegroundWindow() -eq (Fixture-Handle $state)) 'CUA Window remains the shared activation command'
     $placement = Read-Fixture

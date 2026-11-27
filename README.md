@@ -19,9 +19,13 @@ WUA-CLI.exe CUA Inspect OutFile=desktop.png
 WUA-CLI.exe CUA Inspect Handle=<hex> OutFile=window.png
 WUA-CLI.exe CUA Inspect Handle=<hex> MaxDepth=32 NameContains=Search
 WUA-CLI.exe CUA Element Operation=Click Handle=<hex> RuntimeId=<runtime-id>
+WUA-CLI.exe CUA Element Operation=Invoke Handle=<hex> AutomationId=<id>
+WUA-CLI.exe CUA WaitFor Handle=<hex> AutomationId=<id> State=enabled WaitMs=5000
 WUA-CLI.exe CUA Mouse Operation=Click Handle=<hex> X=120 Y=80
 WUA-CLI.exe CUA Text Handle=<hex> "Text=hello"
 ```
+
+`App List` discovers localized Start menu names. `App Launch` opens a name or absolute `.exe` as an ordinary user in the selected session. `CUA ControlStatus` reports when recent user input is pausing actions. Read-only inspection and `CUA WaitFor` remain available.
 
 Choose another desktop only when the task calls for it:
 

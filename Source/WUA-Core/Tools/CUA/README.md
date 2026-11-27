@@ -57,7 +57,7 @@ WUA-CLI.exe CUA Window Action=Close Handle=<hex>
 | `CUA Mouse` | `Operation=Click|DoubleClick|Move|Wheel|Drag|Down|Up X=<n> Y=<n> [Handle]` |
 | `CUA Text` | `Text=<literal text> [Method=Message|Paste] [Handle]` |
 | `CUA Keys` | `Keys=CTRL+A` (1-8 unique key names), `[Handle]` |
-| `CUA Element` | `Operation=Invoke|SetValue|Toggle|Select|Click Handle=<hex> RuntimeId=<value>`, Text for SetValue |
+| `CUA Element` | `Operation=Invoke|SetValue|Toggle|Select|Click Handle=<hex>` and one locator; `Text` for SetValue |
 
 These commands accept Session and OutFile. Mouse defaults to Button=Left; Click, DoubleClick, Down, Up and Drag also accept Right, Middle, X1 or X2. Wheel uses `Delta=120 Axis=Vertical|Horizontal`; positive is up/right. Drag requires ToX/ToY in the same screenshot coordinate system and optionally DurationMs. Prefer Drag for a complete gesture; Down/Move/Up remain available for scripts.
 
@@ -65,7 +65,11 @@ Text and Keys use current focus. With Handle, the harness activates the window a
 
 Message is Text's default: probe WM_UNICHAR support, otherwise use WM_CHAR for a Unicode control. It leaves the clipboard untouched. Paste retains the original OLE object, supplies temporary Unicode text and sends Ctrl+V. It restores the object on a best-effort basis if clipboard ownership is unchanged; restoration does not guarantee that every original format remains readable. A new clipboard owner is left intact.
 
-For an Element action, copy `runtime_id` unchanged from Inspect: it is a comma-separated string of native signed integers. Use the same observed window's Handle. Prefer an operation supported by `patterns`. SetValue may bypass normal keyboard-driven edit behavior. Element Click instead resolves a live physical point after raising the window, verifies the UIA hit (element or descendant) and uses the ordinary mouse checks. It does not scroll or retry. For raw mouse input, discard old coordinates after a layout change. Keys are real key events: an IME can consume ENTER. Use Invoke or click the button when available.
+An Element locator is either `RuntimeId` (copied unchanged from Inspect), exact `AutomationId`, or the numeric `ControlType` and exact `Name` from Inspect. For the latter two, `Root=<runtime_id>` scopes the search to a subtree. WUA waits briefly for a unique enabled match (also on-screen for Click), resolves it again, then submits the action **once**. `WaitMs=1..15000` sets the budget; a runtime ID without `WaitMs` is resolved immediately. Multiple matches fail with candidate runtime IDs. Click still verifies a live physical point and does not scroll. Prefer an advertised `patterns` operation; SetValue can bypass normal keyboard behavior.
+
+`CUA WaitFor` (`cua_wait_for`) accepts `State=present|absent|visible|enabled|text` and `WaitMs` (default 5000, max 15000). For an element pass the same window Handle and locator; `State=text` requires exact `Text`, and refuses password controls. For a window use its nonzero `Handle` or exact, case-sensitive `Title` (title searches visible top-level windows). Timeout returns the last sample: `matches=-1` means unknown. A missing root, failed provider or deadline never establishes absence. Waits do not send input.
+
+`CUA ControlStatus` (`cua_control_status`) reports `state=ready|user|unavailable` and `remaining_ms`. External keyboard/mouse activity pauses input in that session until two seconds idle. Checks run before input and during long deliveries; read-only operations remain available. The Worker never blocks human input or retains key contents. External synthetic input (including some UIA providers) conservatively counts as user activity. This is best-effort coordination, not an exclusive lock: an OS call already submitted can finish after takeover.
 
 ```powershell
 WUA-CLI.exe CUA Mouse Operation=Click Handle=<hex> X=120 Y=80
@@ -111,9 +115,11 @@ Workers start hidden under the same account. Standard accounts operate directly;
 
 `CUA Session CreateSandbox` (`cua_session_create_sandbox {}`) starts and connects a Windows Sandbox and waits for its guest Worker and graphics desktop. It requires Windows Sandbox and [wsb.exe](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) on Windows 11 24H2 or later. In MCP use the returned string `id` as `session`, e.g. `{"session":"Sandbox"}`. A second explicit CreateSandbox reuses a ready instance.
 
-`Session=Sandbox` is accepted by Inspect, Window, Mouse, Keys, Text, Element, Run Locate, Session List and Session Destroy. Only CreateSandbox starts a sandbox. `OutFile` is on the **host**, relative to the caller; `Run Locate` takes an **absolute guest path**. The sandbox has its own apps and files. Clipboard redirection is disabled. `Session List Session=Sandbox` checks guest readiness; unqualified List enumerates Windows logon sessions. Destroy (or closing the sandbox) discards the guest. If creation was interrupted, use `Session Destroy Session=Sandbox` before creating another instance.
+`Session=Sandbox` is accepted by Inspect, WaitFor, ControlStatus, Window, Mouse, Keys, Text, Element, App List/Launch, Run Locate, Session List and Session Destroy. Only CreateSandbox starts a sandbox. `OutFile` is on the **host**, relative to the caller; `Run Locate` and `App Launch Program` take **absolute guest paths**. The sandbox has its own apps and files. Clipboard redirection is disabled. `Session List Session=Sandbox` checks guest readiness; unqualified List enumerates Windows logon sessions. Destroy (or closing the sandbox) discards the guest.
 
 ## Other tools
+
+`App List [NameContains=<text>]` lists matching registered Start menu display names (up to 512; narrow the filter if needed). `App Launch Name=<exact name>` or `App Launch Program=<absolute .exe> -- <argument tail>` runs in the selected session with ordinary user rights. In MCP use `app_list` / `app_launch`; `arguments` is the raw Windows argument tail for `program`, not a shell command. Launch reports `new_process`, `existing_process`, or `activation_submitted` when the shell did not supply a PID. When the reported process already owns the foreground, `window_handle` and `window_preexisting` describe that sample. A new process can hand off to an existing instance. Use WaitFor to confirm the desired window.
 
 | Command | Parameters |
 | --- | --- |
@@ -123,4 +129,4 @@ Workers start hidden under the same account. Standard accounts operate directly;
 | `Text Inspect` | `File=<path>`; size, encoding, BOM and line endings |
 | `File Recycle` | `File=<path>`; move to Recycle Bin |
 
-Only Run Locate accepts Session. Run Elevate and Run Restrict start programs in the caller's session; for another desktop, use that session's input (e.g. WIN+R). Outside Sandbox, relative Locate paths resolve in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.
+Run Elevate and Run Restrict start programs in the caller's session. For ordinary startup in another session, use `App Launch`. Outside Sandbox, relative Locate paths resolve in the caller's directory. Keep resolved Locate paths below 260 characters until the pending dependency fix is released. See [runtime design](Architecture.md) and [tests](../../Tests/README.md) for implementation details.

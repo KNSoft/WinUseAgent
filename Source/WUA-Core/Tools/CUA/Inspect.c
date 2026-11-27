@@ -307,6 +307,41 @@ Exit:
     return Hr;
 }
 
+HRESULT
+CuaWindowList(
+    _Outptr_result_buffer_(*Count) HWND** Windows,
+    _Out_ PULONG Count)
+{
+    ULONG Capacity = 1024, Needed = 0;
+    *Windows = NULL;
+    *Count = 0;
+    for (;;)
+    {
+        if (Capacity > MAXULONG / sizeof(HWND))
+        {
+            return HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
+        }
+        HWND* Items = (HWND*)Mem_Alloc((SIZE_T)Capacity * sizeof(HWND));
+        if (Items == NULL)
+        {
+            return E_OUTOFMEMORY;
+        }
+        NTSTATUS Status = NtUserBuildHwndList(NULL, NULL, FALSE, FALSE, 0, Capacity, Items, &Needed);
+        if (NT_SUCCESS(Status) && Needed <= Capacity)
+        {
+            *Windows = Items;
+            *Count = Needed;
+            return S_OK;
+        }
+        Mem_Free(Items);
+        if (Status != STATUS_BUFFER_TOO_SMALL || Needed <= Capacity)
+        {
+            return NT_SUCCESS(Status) ? E_UNEXPECTED : Err_NtStatusToHr(Status);
+        }
+        Capacity = Needed;
+    }
+}
+
 static
 HRESULT
 DescribeWindows(
@@ -318,45 +353,11 @@ DescribeWindows(
     IJsonVector *Windows = NULL, *Related = NULL;
     IJsonValue* Value = NULL;
     PSTR Serialized = NULL;
-    ULONG Bytes, Used = 0, Capacity = 1024, Count, Listed = 0;
+    ULONG Bytes, Used = 0, Count, Listed = 0;
     LOGICAL Truncated = FALSE;
-    NTSTATUS Status;
-    HRESULT Hr;
-    for (;;)
+    HRESULT Hr = CuaWindowList(&Handles, &Count);
+    if (FAILED(Hr))
     {
-        if (Capacity > MAXULONG / sizeof(*Handles))
-        {
-            Hr = HRESULT_FROM_WIN32(ERROR_ARITHMETIC_OVERFLOW);
-            goto Exit;
-        }
-        Handles = (HWND*)Mem_Alloc((SIZE_T)Capacity * sizeof(*Handles));
-        if (Handles == NULL)
-        {
-            Hr = E_OUTOFMEMORY;
-            goto Exit;
-        }
-        Status = NtUserBuildHwndList(NULL, NULL, FALSE, FALSE, 0, Capacity, Handles, &Count);
-        if (Status != STATUS_BUFFER_TOO_SMALL)
-        {
-            break;
-        }
-        Mem_Free(Handles);
-        Handles = NULL;
-        if (Count <= Capacity)
-        {
-            Hr = E_FAIL;
-            goto Exit;
-        }
-        Capacity = Count;
-    }
-    if (!NT_SUCCESS(Status))
-    {
-        Hr = Err_NtStatusToHr(Status);
-        goto Exit;
-    }
-    if (Count > Capacity)
-    {
-        Hr = E_FAIL;
         goto Exit;
     }
     Hr = Data_JsonCreateArray(&Windows);
@@ -520,16 +521,11 @@ BuildElement(
     }
     if (Element->RuntimeIdCount != 0)
     {
-        for (ULONG Part = 0; Part < Element->RuntimeIdCount; Part++)
+        Length = UiaFormatId(Element->RuntimeId, Element->RuntimeIdCount, RuntimeId, ARRAYSIZE(RuntimeId));
+        if (Length == 0)
         {
-            ULONG Written = Str_PrintfExW(RuntimeId + Length, ARRAYSIZE(RuntimeId) - Length,
-                Part == 0 ? L"%ld" : L",%ld", Element->RuntimeId[Part]);
-            if (Written == 0)
-            {
-                Hr = E_FAIL;
-                goto Exit;
-            }
-            Length += Written;
+            Hr = E_FAIL;
+            goto Exit;
         }
         Hr = Data_JsonObjectSetString(Factory, Object, L"runtime_id", RuntimeId, Length);
         if (FAILED(Hr))
@@ -543,6 +539,11 @@ BuildElement(
         goto Exit;
     }
     Hr = Data_JsonObjectSetString(Factory, Object, L"role", Element->Role, (ULONG)wcslen(Element->Role));
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
+    Hr = Data_JsonObjectSetNumber(Factory, Object, L"control_type", Element->ControlType);
     if (FAILED(Hr))
     {
         goto Exit;

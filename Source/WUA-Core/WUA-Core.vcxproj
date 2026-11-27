@@ -141,6 +141,9 @@
     <ClCompile Include="Tools\CUA\Keys.c">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
     </ClCompile>
+    <ClCompile Include="Tools\CUA\Control.c"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Tools\CUA\Wait.c"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
+    <ClCompile Include="Tools\Run\App.c"><PrecompiledHeader>NotUsing</PrecompiledHeader></ClCompile>
     <ClCompile Include="Utils\Capture.cpp" />
     <ClCompile Include="Tools\CUA\ChildSession.cpp" />
     <ClCompile Include="Tools\CUA\Worker.c">

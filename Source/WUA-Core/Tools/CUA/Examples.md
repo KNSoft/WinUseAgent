@@ -8,6 +8,18 @@
 
 ## Inspect
 
+例如已从窗口观察得到 `automation_id` 或 `control_type` 时：
+
+```powershell
+WUA-CLI.exe App List NameContains=记事本
+WUA-CLI.exe App Launch Name=记事本
+WUA-CLI.exe CUA Element Operation=Invoke Handle=<hex> ControlType=50000 "Name=保存"
+WUA-CLI.exe CUA WaitFor Handle=<hex> AutomationId=<id> State=text "Text=已保存" WaitMs=5000
+WUA-CLI.exe CUA ControlStatus
+```
+
+名称取自目标会话。遇到 `USER_CONTROL` 先让用户操作；可继续观察，不要重发上一步输入。
+
 MCP 客户端可直接调用 `cua_inspect`，例如参数 `{"handle":"00010234","max_depth":32,"name_contains":"搜索","screenshot":true}`。截图在 `content` 的 `image` 块；观察 JSON 在 `text` 块。CLI 用 `WUA-CLI.exe Help CUA Inspect` 查参数。
 
 ### 桌面并保存截图

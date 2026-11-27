@@ -9,6 +9,8 @@ typedef struct _UIA_REQUEST
     HWND Window;
     DWORD Process, Thread;
     UIA_OPTIONS Options;
+    UIA_LOCATOR Locator;
+    UIA_SAMPLE Sample;
     ULONGLONG Start;
     ULONG Operation;
     PWSTR Value;
@@ -131,6 +133,26 @@ RuntimeId(
         SafeArrayDestroy(Array);
     }
     return Count;
+}
+
+ULONG
+UiaFormatId(
+    _In_reads_(Count) const LONG* Id,
+    _In_ ULONG Count,
+    _Out_writes_(Capacity) PWSTR Text,
+    _In_ ULONG Capacity)
+{
+    ULONG Length = 0;
+    for (ULONG Part = 0; Part < Count; ++Part)
+    {
+        ULONG Written = Str_PrintfExW(Text + Length, Capacity - Length, Part == 0 ? L"%ld" : L",%ld", Id[Part]);
+        if (Written == 0)
+        {
+            return 0;
+        }
+        Length += Written;
+    }
+    return Length;
 }
 
 static
@@ -284,8 +306,11 @@ Visit(
     Item->Focused = CachedBool(Element, UIA_HasKeyboardFocusPropertyId, FALSE);
     Item->Focusable = CachedBool(Element, UIA_IsKeyboardFocusablePropertyId, FALSE);
     CONTROLTYPEID ControlType;
-    if (SUCCEEDED(Element->lpVtbl->get_CachedControlType(Element, &ControlType)) &&
-        ControlType == UIA_DocumentControlTypeId)
+    if (SUCCEEDED(Element->lpVtbl->get_CachedControlType(Element, &ControlType)))
+    {
+        Item->ControlType = ControlType;
+    }
+    if (Item->ControlType == UIA_DocumentControlTypeId)
     {
         WCHAR Framework[32];
         ReadStringProperty(Element, UIA_FrameworkIdPropertyId, TRUE, Framework, ARRAYSIZE(Framework));
@@ -637,6 +662,166 @@ ResolveClickPoint(
 
 static
 HRESULT
+MatchTarget(
+    _In_ IUIAutomation* Automation,
+    _In_ IUIAutomationElement* Root,
+    _Inout_ UIA_REQUEST* Request,
+    _Outptr_result_maybenull_ IUIAutomationElement** Target)
+{
+    UIA_LOCATOR* Key = &Request->Locator;
+    IUIAutomationCondition *First = NULL, *Type = NULL, *Both = NULL;
+    IUIAutomationElementArray* Items = NULL;
+    VARIANT Value = { 0 };
+    int Count;
+    HRESULT Hr;
+    *Target = NULL;
+    if (Key->IdCount != 0)
+    {
+        Value.vt = VT_ARRAY | VT_I4;
+        Hr = Automation->lpVtbl->IntNativeArrayToSafeArray(Automation, (int*)Key->Id, Key->IdCount, &Value.parray);
+        if (SUCCEEDED(Hr))
+        {
+            Hr = Automation->lpVtbl->CreatePropertyCondition(Automation, UIA_RuntimeIdPropertyId, Value, &First);
+        }
+    } else
+    {
+        Value.vt = VT_BSTR;
+        Value.bstrVal = SysAllocString(Key->Match);
+        Hr = Value.bstrVal == NULL ? E_OUTOFMEMORY : Automation->lpVtbl->CreatePropertyCondition(Automation,
+            Key->ControlType != 0 ? UIA_NamePropertyId : UIA_AutomationIdPropertyId, Value, &First);
+    }
+    VariantClear(&Value);
+    if (SUCCEEDED(Hr) && Key->ControlType != 0)
+    {
+        Value.vt = VT_I4;
+        Value.lVal = Key->ControlType;
+        Hr = Automation->lpVtbl->CreatePropertyCondition(Automation, UIA_ControlTypePropertyId, Value, &Type);
+        if (SUCCEEDED(Hr))
+        {
+            Hr = Automation->lpVtbl->CreateAndCondition(Automation, First, Type, &Both);
+        }
+    }
+    if (SUCCEEDED(Hr))
+    {
+        Hr = Root->lpVtbl->FindAll(Root, TreeScope_Subtree, Both != NULL ? Both : First, &Items);
+    }
+    if (SUCCEEDED(Hr))
+    {
+        Hr = Items != NULL ? Items->lpVtbl->get_Length(Items, &Count) : E_UNEXPECTED;
+    }
+    if (SUCCEEDED(Hr))
+    {
+        Request->Sample.Matches = Count;
+        for (int Index = 0; Index < min(Count, 2); ++Index)
+        {
+            IUIAutomationElement* Item = NULL;
+            Hr = Items->lpVtbl->GetElement(Items, Index, &Item);
+            if (FAILED(Hr) || Item == NULL)
+            {
+                Hr = FAILED(Hr) ? Hr : UIA_E_ELEMENTNOTAVAILABLE;
+                break;
+            }
+            LONG Id[WUA_UIA_MAX_RUNTIME_ID];
+            ULONG Parts = RuntimeId(Item, Id);
+            UiaFormatId(Id, Parts, Request->Sample.Candidates[Index], ARRAYSIZE(Request->Sample.Candidates[Index]));
+            if (Count == 1)
+            {
+                *Target = Item;
+            } else
+            {
+                Item->lpVtbl->Release(Item);
+            }
+        }
+    }
+    if (Items != NULL)
+    {
+        Items->lpVtbl->Release(Items);
+    }
+    if (Both != NULL)
+    {
+        Both->lpVtbl->Release(Both);
+    }
+    if (Type != NULL)
+    {
+        Type->lpVtbl->Release(Type);
+    }
+    if (First != NULL)
+    {
+        First->lpVtbl->Release(First);
+    }
+    return Hr;
+}
+
+static
+HRESULT
+ProbeText(
+    _In_ IUIAutomationElement* Element,
+    _Inout_ UIA_REQUEST* Request)
+{
+    BOOL Password = TRUE;
+    BSTR Text = NULL;
+    VARIANT Value;
+    IUIAutomationTextPattern* Pattern = NULL;
+    IUIAutomationTextRange* Range = NULL;
+    HRESULT Hr = Element->lpVtbl->get_CurrentIsPassword(Element, &Password);
+    if (FAILED(Hr) || Password != FALSE)
+    {
+        return FAILED(Hr) ? Hr : E_ACCESSDENIED;
+    }
+    UINT Length = (UINT)wcslen(Request->Value);
+    VariantInit(&Value);
+    Hr = Element->lpVtbl->GetCurrentPropertyValueEx(Element, UIA_ValueValuePropertyId, TRUE, &Value);
+    if (SUCCEEDED(Hr) && Value.vt == VT_BSTR)
+    {
+        Text = Value.bstrVal;
+        Value.vt = VT_EMPTY;
+    } else if (SUCCEEDED(Hr))
+    {
+        Hr = Element->lpVtbl->GetCurrentPatternAs(Element, UIA_TextPatternId, &IID_IUIAutomationTextPattern,
+                                                   (void**)&Pattern);
+        if (SUCCEEDED(Hr) && Pattern != NULL)
+        {
+            Hr = Pattern->lpVtbl->get_DocumentRange(Pattern, &Range);
+            if (SUCCEEDED(Hr))
+            {
+                Hr = Range != NULL ? Range->lpVtbl->GetText(Range, Length + 1, &Text) : E_UNEXPECTED;
+            }
+        } else if (Hr == UIA_E_NOTSUPPORTED || Hr == E_NOINTERFACE || SUCCEEDED(Hr))
+        {
+            // StaticText controls commonly expose their text as Name only.
+            Hr = Element->lpVtbl->get_CurrentName(Element, &Text);
+        }
+    }
+    if (SUCCEEDED(Hr))
+    {
+        Request->Sample.TextKnown = TRUE;
+        Request->Sample.TextMatches = SysStringLen(Text) == Length &&
+            (Length == 0 || RtlEqualMemory(Request->Value, Text, Length * sizeof(WCHAR)) != FALSE);
+    }
+    VariantClear(&Value);
+    SysFreeString(Text);
+    if (Range != NULL)
+    {
+        Range->lpVtbl->Release(Range);
+    }
+    if (Pattern != NULL)
+    {
+        Pattern->lpVtbl->Release(Pattern);
+    }
+    return Hr;
+}
+
+static
+HRESULT
+MayAct(
+    _In_ const UIA_REQUEST* Request)
+{
+    return Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs
+        ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : CuaControlCheck(Request->Locator.InputGeneration);
+}
+
+static
+HRESULT
 ActInThread(
     _In_ IUIAutomation* Automation,
     _In_ HWND Window,
@@ -664,9 +849,26 @@ ActInThread(
     {
         goto Exit;
     }
-    Hr = FindRuntimeId(Walker, Root, Request, &Remaining, 0, &Element);
+    if (Request->Options.RuntimeIdCount != 0)
+    {
+        IUIAutomationElement* Scope = NULL;
+        Hr = FindRuntimeId(Walker, Root, Request, &Remaining, 0, &Scope);
+        if (FAILED(Hr))
+        {
+            goto Exit; // Missing scope is unknown, not evidence that a descendant disappeared.
+        }
+        Root->lpVtbl->Release(Root);
+        Root = Scope;
+    }
+    Hr = MatchTarget(Automation, Root, Request, &Element);
     if (FAILED(Hr))
     {
+        goto Exit;
+    }
+    if (Element == NULL)
+    {
+        Hr = Request->Sample.Matches > 1 ? HRESULT_FROM_WIN32(ERROR_DUP_NAME) :
+             Request->Operation == UiaActionProbe ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
         goto Exit;
     }
     if (Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs)
@@ -677,6 +879,21 @@ ActInThread(
     Hr = Element->lpVtbl->get_CurrentIsEnabled(Element, &Enabled);
     if (FAILED(Hr))
     {
+        goto Exit;
+    }
+    Request->Sample.Enabled = Enabled != FALSE;
+    if (Request->Operation == UiaActionProbe)
+    {
+        BOOL Offscreen;
+        Hr = Element->lpVtbl->get_CurrentIsOffscreen(Element, &Offscreen);
+        if (SUCCEEDED(Hr))
+        {
+            Request->Sample.Visible = Offscreen == FALSE;
+            if (Request->Value != NULL)
+            {
+                Hr = ProbeText(Element, Request);
+            }
+        }
         goto Exit;
     }
     if (Enabled == FALSE)
@@ -701,9 +918,9 @@ ActInThread(
             {
                 goto Exit;
             }
-            if (Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs)
+            Hr = MayAct(Request);
+            if (FAILED(Hr))
             {
-                Hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
                 goto Exit;
             }
             Hr = ((IUIAutomationInvokePattern*)Pattern)->lpVtbl->Invoke((IUIAutomationInvokePattern*)Pattern);
@@ -742,10 +959,8 @@ ActInThread(
                 Hr = E_OUTOFMEMORY;
                 goto Exit;
             }
-            if (Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs)
-            {
-                Hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-            } else
+            Hr = MayAct(Request);
+            if (SUCCEEDED(Hr))
             {
                 Hr = ValuePattern->lpVtbl->SetValue(ValuePattern, Text);
             }
@@ -759,9 +974,9 @@ ActInThread(
             {
                 goto Exit;
             }
-            if (Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs)
+            Hr = MayAct(Request);
+            if (FAILED(Hr))
             {
-                Hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
                 goto Exit;
             }
             Hr = ((IUIAutomationTogglePattern*)Pattern)->lpVtbl->Toggle((IUIAutomationTogglePattern*)Pattern);
@@ -773,9 +988,9 @@ ActInThread(
             {
                 goto Exit;
             }
-            if (Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs)
+            Hr = MayAct(Request);
+            if (FAILED(Hr))
             {
-                Hr = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
                 goto Exit;
             }
             Hr = ((IUIAutomationSelectionItemPattern*)Pattern)->lpVtbl->Select(
@@ -1028,20 +1243,21 @@ HRESULT
 UiaAct(
     _Inout_ UIA_CONTEXT* Context,
     _In_ HWND Window,
-    _In_reads_(RuntimeIdCount) const LONG* RuntimeId,
-    _In_ ULONG RuntimeIdCount,
+    _In_ const UIA_LOCATOR* Locator,
     _In_ UIA_ACTION Action,
-    _In_ PCWSTR Value,
+    _In_opt_ PCWSTR Value,
     _In_ DWORD TimeoutMs,
-    _Out_opt_ POINT* Point)
+    _Out_opt_ POINT* Point,
+    _Out_ UIA_SAMPLE* Sample)
 {
     UIA_OPTIONS Options = { WUA_UIA_DEFAULT_NODES, WUA_UIA_DEFAULT_DEPTH, TimeoutMs };
     UIA_REQUEST* Request = NULL;
-    SIZE_T Length = wcslen(Value);
+    SIZE_T Length = Value != NULL ? wcslen(Value) : 0;
     HRESULT Hr = E_INVALIDARG;
+    RtlZeroMemory(Sample, sizeof(*Sample));
+    Sample->Matches = -1;
 
-    if (RuntimeIdCount == 0 || RuntimeIdCount > WUA_UIA_MAX_RUNTIME_ID || Length > 16384 ||
-        Action < UiaActionInvoke || Action > UiaActionClickPoint || (Action != UiaActionSetValue && Length != 0))
+    if (Length > 16384 || (Action == UiaActionSetValue && Value == NULL))
     {
         goto Exit;
     }
@@ -1051,9 +1267,11 @@ UiaAct(
         goto Exit;
     }
     Request->Operation = Action;
-    Request->Options.RuntimeIdCount = RuntimeIdCount;
-    RtlCopyMemory(Request->Options.RuntimeId, RuntimeId, RuntimeIdCount * sizeof(LONG));
-    if (Action == UiaActionSetValue)
+    Request->Locator = *Locator;
+    Request->Sample.Matches = -1;
+    Request->Options.RuntimeIdCount = Locator->RootCount;
+    RtlCopyMemory(Request->Options.RuntimeId, Locator->Root, Locator->RootCount * sizeof(LONG));
+    if (Value != NULL)
     {
         Request->Value = (PWSTR)Mem_Alloc((Length + 1) * sizeof(WCHAR));
         if (Request->Value == NULL)
@@ -1067,6 +1285,7 @@ UiaAct(
     if (SUCCEEDED(Hr))
     {
         Hr = Request->Observation.Status;
+        *Sample = Request->Sample;
         if (SUCCEEDED(Hr) && Point != NULL)
         {
             *Point = Request->Point;

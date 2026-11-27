@@ -58,7 +58,9 @@ try {
     Check ($reused.ok -and $list.result[0].state -eq 'ready' -and $active -contains $script:id -and
         $active.Count -eq ($before.Count + 1)) 'Independent CLI and MCP clients reuse only the owned guest'
 
-    Guest 'Start-Process C:\WuaIn\WUA-Host.exe -WindowStyle Hidden -ArgumentList "CUA","TestHost","Report=C:\Windows\Temp\wua-test.json"'
+    $started = McpCall 'app_launch' @{session='Sandbox';program='C:\WuaIn\WUA-Host.exe';arguments='CUA TestHost Report=C:\Users\Public\wua-test.json'}
+    $appeared = McpCall 'cua_wait_for' @{session='Sandbox';title='WUA CUA Test Fixture';state='visible'}
+    Check ($started.ok -and $started.result.pid -gt 0 -and $appeared.result.matched) 'MCP launch and window wait run inside the selected sandbox'
     $desk = McpCall 'cua_inspect' @{session='Sandbox';process='WUA-Host.exe'}
     $window = @($desk.result.windows | Where-Object title -eq 'WUA CUA Test Fixture')
     Check ($desk.ok -and $window.Count -eq 1) 'Sandbox selector observes the actual guest fixture'
@@ -81,7 +83,7 @@ foreach ($arguments in @(@('CUA','Inspect'), @('CUA','Inspect',"Session=$session
         $missing = Join-Path ([guid]::NewGuid().ToString()) 'after.png'
         $clicked = & $exe CUA Element Session=Sandbox Operation=Click "Handle=$h" "RuntimeId=$($button.runtime_id)" "OutFile=$missing" | ConvertFrom-Json
         Check ($clicked.ok -and $clicked.result.image_error.hresult -lt 0 -and $clicked.result.geometry.width -gt 0) 'Host save failure preserves successful guest input and observation'
-        Guest 'if ((Get-Content C:\Windows\Temp\wua-test.json -Raw -Encoding UTF8 | ConvertFrom-Json).clicks -ne 1) {exit 1}'
+        Guest 'if ((Get-Content C:\Users\Public\wua-test.json -Raw -Encoding UTF8 | ConvertFrom-Json).clicks -ne 1) {exit 1}'
         $failed = & $exe CUA Inspect Session=Sandbox "Handle=$h" "OutFile=$missing" | ConvertFrom-Json
         Check (-not $failed.ok -and $failed.result.image_error.hresult -lt 0) 'An explicit screenshot save failure fails Inspect'
     } finally { Pop-Location }
