@@ -62,7 +62,9 @@ static const CUA_METHOD_INFO Methods[] = {
     { CuaMethodSessionList, L"session.list", L"CUA", L"Session", L"List", 0, 0,
         L"List Windows logon sessions; session=Sandbox checks the explicitly created Windows Sandbox." },
     { CuaMethodSessionCreateChild, L"session.create_child", L"CUA", L"Session", L"CreateChild",
-        P(Width) | P(Height) | P(Show), 0, L"Create or reuse a child Windows desktop and return its session ID." },
+        P(Width) | P(Height) | P(Show), 0,
+        L"Create or reuse a child desktop only to avoid interrupting the user. Returns its numeric session ID. "
+        L"Single-instance apps may not run separately." },
     { CuaMethodSessionPreview, L"session.preview", L"CUA", L"Session", L"Preview", P(Session) | P(Show),
         P(Session) | P(Show), L"Show or hide the preview of an owned child desktop." },
     { CuaMethodSessionDestroy, L"session.destroy", L"CUA", L"Session", L"Destroy", P(Session), P(Session),
@@ -101,7 +103,8 @@ static const CUA_METHOD_INFO Methods[] = {
     { CuaMethodRunRestrict, L"run_restrict", L"Run", L"Restrict", L"", P(Program) | P(Level) | P(Arguments),
         P(Program) | P(Level), L"Launch a program with a restricted token in the caller's Windows session." },
     { CuaMethodSessionCreateSandbox, L"session.create_sandbox", L"CUA", L"Session", L"CreateSandbox", 0, 0,
-        L"Explicitly create or reuse WUA's Windows Sandbox. Wait for guest desktop readiness, then use session=Sandbox." }
+        L"Create or reuse Windows Sandbox only when the task explicitly requires isolation. A fresh guest lacks "
+        L"the user's installed apps, files and sign-ins. Returns when ready; then use session=Sandbox." }
 };
 _STATIC_ASSERT(ARRAYSIZE(Methods) == CuaMethodCount);
 _STATIC_ASSERT(CuaParamCount <= 64);

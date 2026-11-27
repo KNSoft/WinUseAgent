@@ -69,10 +69,11 @@ ParameterSchema(
         {
             return "{\"oneOf\":[{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967294},"
                    "{\"type\":\"string\",\"const\":\"Sandbox\"}],"
-                   "\"description\":\"Windows logon ID or Sandbox after CreateSandbox. Omit for caller's desktop.\"}";
+                   "\"description\":\"When optional, omit for the user's current desktop. To target another desktop, "
+                   "use its Windows logon ID or Sandbox after CreateSandbox.\"}";
         }
         return "{\"type\":\"integer\",\"minimum\":0,\"maximum\":4294967294,"
-               "\"description\":\"Windows logon session ID. Omit for caller's desktop.\"}";
+               "\"description\":\"Windows logon session ID. When optional, omit for the user's current desktop.\"}";
     case CuaParamRuntimeId:
     case CuaParamRoot:
         return "{\"type\":\"string\",\"description\":\"Copy runtime_id from the same window's UIA observation.\"}";

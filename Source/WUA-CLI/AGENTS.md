@@ -4,7 +4,9 @@
 
 Session/ChildSession is a Windows logon desktop, not an AI subagent conversation. MCP clients start the exe with no arguments. Discover the schema with `tools/list`; the corresponding examples below use CLI syntax (`Help <command>`). MCP uses snake_case arguments such as `runtime_id`; request a viewable image with `screenshot: true`.
 
-1. Omit `Session` for the caller's Windows session. For another Windows logon session, copy its numeric `id` from `CUA Session List` or `CreateChild`. For an isolated Windows Sandbox, first call `CUA Session CreateSandbox`; only after success use `Session=Sandbox` on every guest action.
+1. **Prefer the user's current desktop:** omit `Session` to work with the user's existing apps, documents and sign-ins.
+   - Consider a child session only when the user needs to keep working undisturbed. Use the child's numeric `id` from `CreateChild` or `CUA Session List`. Single-instance apps may refuse to start there or activate the user's existing window.
+   - Use Windows Sandbox only when the task explicitly needs isolation. A fresh guest does not inherit the user's installed apps, files or sign-ins. Call `CUA Session CreateSandbox` first; after success, use `Session=Sandbox` on every guest action.
 2. Start with `CUA Inspect`. Omit `Handle` or use `0` for the desktop. Add `OutFile=<png>` when an image is useful; without it, the result still includes windows, UIA and processed input context.
 3. Copy `window_handle` into `CUA Inspect Handle=<hex>` to inspect a window. Its screenshot includes the nonclient area. Use the coordinates in this window's result only with the same Handle.
 4. Prefer an advertised UIA pattern (`Select` works without a point), then `Element Operation=Click` by `RuntimeId`. For pixel-only targets use `Mouse Operation=Click` with a fresh point from the **same** session/handle; discard cached coordinates after text entry or layout changes. Do not convert screen, client or DPI coordinates.

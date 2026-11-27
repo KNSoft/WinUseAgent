@@ -10,7 +10,7 @@ The same exe without arguments serves MCP over stdio. [Client configuration](../
 
 | Parameter | Meaning |
 | --- | --- |
-| `Session` | Omit for the caller's desktop, use a numeric Windows session ID, or select `Sandbox` after CreateSandbox. |
+| `Session` | Normally omit to use the user's current desktop. For a [different desktop](#sessions), use its numeric Windows session ID or `Sandbox` after CreateSandbox. |
 | `Handle` | Hexadecimal window handle from Inspect's `window_handle`. Omit or use 0 for the desktop where supported. |
 | `OutFile` | Request a PNG at this path. Relative paths resolve in the caller's directory. Without it, return information without taking a screenshot. |
 
@@ -85,6 +85,8 @@ WUA-CLI.exe CUA Element Operation=Select Handle=<hex> RuntimeId=<runtime-id>
 ```
 
 ## Sessions
+
+Prefer the user's current desktop. Consider a child session only to avoid interrupting the user's work; single-instance apps may refuse a second copy or reuse the user's existing window. Choose Windows Sandbox only for an explicit isolation requirement: a fresh guest does not inherit the user's installed apps, files or sign-ins.
 
 ### Windows child sessions
 

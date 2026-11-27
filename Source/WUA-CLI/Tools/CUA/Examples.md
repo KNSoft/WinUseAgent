@@ -8,7 +8,7 @@
 
 ## Inspect
 
-MCP 客户端可直接调用 `cua_inspect`，例如参数 `{"handle":"00010234","max_depth":32,"name_contains":"搜索","screenshot":true}`。截图在 `content` 的 `image` 块；观察 JSON 在 `text` 块。CLI 用 `WUA-CLI.exe Help CUA Inspect` 查参数。下文的 Session 指 **Windows 子登录会话**。
+MCP 客户端可直接调用 `cua_inspect`，例如参数 `{"handle":"00010234","max_depth":32,"name_contains":"搜索","screenshot":true}`。截图在 `content` 的 `image` 块；观察 JSON 在 `text` 块。CLI 用 `WUA-CLI.exe Help CUA Inspect` 查参数。
 
 ### 桌面并保存截图
 
@@ -420,6 +420,8 @@ WUA-CLI.exe CUA Element Operation=Select Handle=00010234 "RuntimeId=42,66000,5"
 检查返回的新观察；控件可能已将选中项滚入视区。若任务需要物理点击可见项，用 `Element Operation=Click Handle=00010234 "RuntimeId=42,66000,5"`。若找不到项，先看 `uia_truncation_reason`：深度不足增大 `MaxDepth`，节点不足可用同一 Handle 和 `Root=<树的runtime_id>` 缩小范围。
 
 ## Session
+
+默认省略 `Session`，直接用用户当前桌面上的应用、文档和登录状态。只有需要让用户继续操作、不占用其桌面时，才考虑 `CreateChild`；单实例程序可能拒绝启动第二份，或激活用户正在使用的窗口。只有任务明确需要隔离时才用 Windows 沙盒：新沙盒不会继承用户安装的应用、工作文件和登录状态。
 
 ### 在 Windows 沙盒中操作
 
