@@ -1,8 +1,8 @@
-# WUA-CLI Agent Guide
+# WinUseAgent Guide
 
 ## CUA workflow
 
-Session/ChildSession is a Windows logon desktop, not an AI subagent conversation. MCP clients start the exe with no arguments. Discover the schema with `tools/list`; the corresponding examples below use CLI syntax (`Help <command>`). MCP uses snake_case arguments such as `runtime_id`; request a viewable image with `screenshot: true`.
+Session/ChildSession is a Windows logon desktop, not an AI subagent conversation. MCP clients start `WUA-MCP.exe` with no arguments. Discover the schema with `tools/list`; the examples below use `WUA-CLI.exe` syntax (`Help <command>`). Either launcher requires the matching `WUA-Core.dll` beside it. MCP uses snake_case arguments such as `runtime_id`; request a viewable image with `screenshot: true`.
 
 1. **Prefer the user's current desktop:** omit `Session` to work with the user's existing apps, documents and sign-ins.
    - Consider a child session only when the user needs to keep working undisturbed. Use the child's numeric `id` from `CreateChild` or `CUA Session List`. Single-instance apps may refuse to start there or activate the user's existing window.

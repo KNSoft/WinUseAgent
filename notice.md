@@ -1,6 +1,6 @@
 # CUA 验证与部署说明
 
-CUA 位于 WUA-CLI 的同一工程和 EXE。公开入口使用 Windows Session ID、HWND 和截图坐标；不暴露捕获后端、RPC、View 或自定义引用。用法见 [Agent Guide](Source/WUA-CLI/AGENTS.md)、[命令参考](Source/WUA-CLI/Tools/CUA/README.md) 和 [调用示例](Source/WUA-CLI/Tools/CUA/Examples.md)。
+CUA 工具在 `WUA-Core.dll` 中实现。`WUA-CLI.exe` 和 `WUA-MCP.exe` 是独立入口，各自只需同目录下对应版本及架构的核心 DLL。用法见 [Agent Guide](Source/WUA-Core/AGENTS.md)、[命令参考](Source/WUA-Core/Tools/CUA/README.md) 和 [调用示例](Source/WUA-Core/Tools/CUA/Examples.md)。
 
 ## 依赖与长路径
 

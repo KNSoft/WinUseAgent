@@ -11,6 +11,8 @@
 
 #define GUEST_IN L"C:\\WuaIn\\"
 #define GUEST_OUT L"C:\\WuaOut\\"
+#define STAGED_STUB L"WUA-Host.exe"
+#define GUEST_STUB GUEST_IN STAGED_STUB
 #define GUEST_SLOT_CCH (ARRAYSIZE(GUEST_OUT L".json") + CUA_GUID_CCH)
 #define SYNC_FILE (FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT)
 #define WSB_TRY(Call)           \
@@ -35,7 +37,7 @@ typedef struct _SANDBOX
     SANDBOX_RECORD Record;
     WCHAR Id[CUA_GUID_CCH];
     PCWSTR Local;
-    PWSTR Wsb, Input, Output, Exe;
+    PWSTR Wsb, Input, Output, Exe, Core;
 } SANDBOX;
 
 // wsb.exe returns its own exit status. In particular, successful "exec" does not mean the guest action succeeded.
@@ -148,7 +150,8 @@ StagePaths(
     WSB_TRY(PathAllocCombine(Box->Local, Name, PATHCCH_ALLOW_LONG_PATHS, &Box->Input));
     Str_PrintfW(Name, L"WUA.Sandbox.%ls.out", Box->Id);
     WSB_TRY(PathAllocCombine(Box->Local, Name, PATHCCH_ALLOW_LONG_PATHS, &Box->Output));
-    Hr = PathAllocCombine(Box->Input, L"WUA-CLI.exe", PATHCCH_ALLOW_LONG_PATHS, &Box->Exe);
+    WSB_TRY(PathAllocCombine(Box->Input, STAGED_STUB, PATHCCH_ALLOW_LONG_PATHS, &Box->Exe));
+    Hr = PathAllocCombine(Box->Input, L"WUA-Core.dll", PATHCCH_ALLOW_LONG_PATHS, &Box->Core);
 Exit:
     return Hr;
 }
@@ -163,13 +166,15 @@ FreeStage(
     {
         // Never recursively traverse content supplied by the guest.
         IO_DeleteWin32File(Box->Exe);
+        IO_DeleteWin32File(Box->Core);
         RemoveDirectoryW(Box->Input);
         RemoveDirectoryW(Box->Output);
     }
     LocalFree(Box->Exe);
+    LocalFree(Box->Core);
     LocalFree(Box->Input);
     LocalFree(Box->Output);
-    Box->Exe = Box->Input = Box->Output = NULL;
+    Box->Exe = Box->Core = Box->Input = Box->Output = NULL;
 }
 
 static
@@ -343,7 +348,7 @@ Exchange(
     _In_ DWORD TimeoutMs,
     _Outptr_ IJsonValue** Reply)
 {
-    WCHAR Id[CUA_GUID_CCH], Command[ARRAYSIZE(GUEST_IN L"WUA-CLI.exe CUA SandboxCall ") + CUA_GUID_CCH];
+    WCHAR Id[CUA_GUID_CCH], Command[ARRAYSIZE(GUEST_STUB L" CUA SandboxCall ") + CUA_GUID_CCH];
     WCHAR GuestPng[GUEST_SLOT_CCH];
     PCWSTR Args[] = { NULL, L"exec", L"--id", Box->Id, L"-r", L"ExistingLogin", L"-c", Command, L"--raw" };
     HANDLE Slots[3] = { NULL };
@@ -364,7 +369,7 @@ Exchange(
     }
     WSB_TRY(CuaBuildRequest(&Guest, &Wire));
     WSB_TRY(Util_WriteJson(Wire, Slots[0]));
-    Str_PrintfW(Command, GUEST_IN L"WUA-CLI.exe CUA SandboxCall %ls", Id);
+    Str_PrintfW(Command, GUEST_STUB L" CUA SandboxCall %ls", Id);
     WSB_TRY(Wsb(Box, Args, ARRAYSIZE(Args), TimeoutMs, NULL));
     WSB_TRY(ReadJsonSlot(Slots[1], CUA_RPC_MAX_REPLY_BYTES, Reply));
     if (Slots[2] != NULL)
@@ -548,17 +553,21 @@ Start(
 {
     PCWSTR StartArgs[] = { NULL, L"start", L"--id", Box->Id, L"--config",
         L"<Configuration><ClipboardRedirection>Disable</ClipboardRedirection><LogonCommand>"
-        L"<Command>" GUEST_IN L"WUA-CLI.exe CUA Server</Command></LogonCommand></Configuration>", L"--raw" };
+        L"<Command>" GUEST_STUB L" CUA Server</Command></LogonCommand></Configuration>", L"--raw" };
     PCWSTR Share[] = { NULL, L"share", L"--id", Box->Id, L"-f", NULL, L"-s", L"C:\\WuaIn", L"--raw", L"--allow-write" };
     PCWSTR Connect[] = { NULL, L"connect", L"--id", Box->Id, L"--raw" };
     PCWSTR Step = L"prepare the sandbox exchange folders";
+    PLDR_DATA_TABLE_ENTRY Core;
     LOGICAL Started = FALSE;
     HRESULT Hr;
     Box->Record.Ready = FALSE;
     WSB_TRY(CoCreateGuid(&Box->Record.Id));
     WSB_TRY(StagePaths(Box));
+    // Use the loaded DLL and the stub that invoked it, including when staging from an MCP-only installation.
+    WSB_TRY(Err_NtStatusToHr(LdrFindEntryForAddress(&__ImageBase, &Core)));
     if (CreateDirectoryW(Box->Input, NULL) == FALSE || CreateDirectoryW(Box->Output, NULL) == FALSE ||
-        CopyFileW(NtCurrentPeb()->ProcessParameters->ImagePathName.Buffer, Box->Exe, TRUE) == FALSE)
+        CopyFileW(NtCurrentPeb()->ProcessParameters->ImagePathName.Buffer, Box->Exe, TRUE) == FALSE ||
+        CopyFileW(Core->FullDllName.Buffer, Box->Core, TRUE) == FALSE)
     {
         Hr = HRESULT_FROM_WIN32(Err_GetLastError());
         goto Exit;
@@ -608,7 +617,7 @@ Exit:
             Str_PrintfW(Error->Message, L"Could not %ls. Stop was unconfirmed; use Session Destroy Session=Sandbox.", Step);
         } else
         {
-            if (Box->Exe != NULL)
+            if (Box->Core != NULL)
             {
                 FreeStage(Box, TRUE);
             }

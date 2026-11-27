@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Executable,
-    [string]$AlternateExecutable = $Executable,
+    [Parameter(Mandatory)][string]$McpExecutable,
     [Parameter(Mandatory)][string]$ArtifactDirectory,
     [Parameter(Mandatory)][switch]$DisposableSandbox
 )
@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 if (-not $DisposableSandbox) { throw 'A disposable Windows Sandbox is required.' }
 $exe = (Resolve-Path -LiteralPath $Executable).Path
-$alternate = (Resolve-Path -LiteralPath $AlternateExecutable).Path
+$mcp = (Resolve-Path -LiteralPath $McpExecutable).Path
 $artifacts = New-Item -Type Directory -Path $ArtifactDirectory -Force
 function Check([bool]$Ok, [string]$Name) {
     if (-not $Ok) { throw "FAIL: $Name" }
@@ -32,7 +32,7 @@ function McpCall([string]$Tool, [hashtable]$Arguments) {
         '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"sandbox-test","version":"1"}}}'
         '{"jsonrpc":"2.0","method":"notifications/initialized"}'
         ($call | ConvertTo-Json -Depth 5 -Compress)
-    ) | & $alternate
+    ) | & $mcp
     if ($LASTEXITCODE -ne 0 -or $lines.Count -ne 2) { throw "Missing MCP reply for $Tool" }
     $r = $lines[1] | ConvertFrom-Json
     if ($r.id -ne 2 -or $null -eq $r.result.content) { throw "Invalid MCP reply for $Tool" }
@@ -52,21 +52,21 @@ try {
     $new = @(ActiveIds | Where-Object { $before -notcontains $_ })
     Check ($created.result.id -ceq 'Sandbox' -and $new.Count -eq 1) 'Explicit creation returns a ready guest'
     $script:id = $new[0]
-    $reused = & $alternate CUA Session CreateSandbox | ConvertFrom-Json
-    $list = & $alternate CUA Session List Session=sandbox | ConvertFrom-Json
+    $reused = McpCall 'cua_session_create_sandbox' @{}
+    $list = & $exe CUA Session List Session=sandbox | ConvertFrom-Json
     $active = @(ActiveIds)
     Check ($reused.ok -and $list.result[0].state -eq 'ready' -and $active -contains $script:id -and
-        $active.Count -eq ($before.Count + 1)) 'Separate CLI processes reuse only the owned guest'
+        $active.Count -eq ($before.Count + 1)) 'Independent CLI and MCP clients reuse only the owned guest'
 
-    Guest 'Start-Process C:\WuaIn\WUA-CLI.exe -WindowStyle Hidden -ArgumentList "CUA","TestHost","Report=C:\Windows\Temp\wua-test.json"'
-    $desk = & $alternate CUA Inspect Session=Sandbox Process=WUA-CLI.exe | ConvertFrom-Json
+    Guest 'Start-Process C:\WuaIn\WUA-Host.exe -WindowStyle Hidden -ArgumentList "CUA","TestHost","Report=C:\Windows\Temp\wua-test.json"'
+    $desk = McpCall 'cua_inspect' @{session='Sandbox';process='WUA-Host.exe'}
     $window = @($desk.result.windows | Where-Object title -eq 'WUA CUA Test Fixture')
     Check ($desk.ok -and $window.Count -eq 1) 'Sandbox selector observes the actual guest fixture'
     $h = $window[0].window_handle
     Guest @'
 $session = (Get-Process -Id $PID).SessionId
 foreach ($arguments in @(@('CUA','Inspect'), @('CUA','Inspect',"Session=$session"))) {
-    $r = & C:\WuaIn\WUA-CLI.exe @arguments 'Process=WUA-CLI.exe' | ConvertFrom-Json
+    $r = & C:\WuaIn\WUA-Host.exe @arguments 'Process=WUA-Host.exe' | ConvertFrom-Json
     if (-not $r.ok -or -not ($r.result.windows.title -contains 'WUA CUA Test Fixture')) { exit 1 }
 }
 '@
@@ -85,7 +85,7 @@ foreach ($arguments in @(@('CUA','Inspect'), @('CUA','Inspect',"Session=$session
         $failed = & $exe CUA Inspect Session=Sandbox "Handle=$h" "OutFile=$missing" | ConvertFrom-Json
         Check (-not $failed.ok -and $failed.result.image_error.hresult -lt 0) 'An explicit screenshot save failure fails Inspect'
     } finally { Pop-Location }
-    & (Join-Path $PSScriptRoot 'Mcp.Tests.ps1') -Executable $alternate -FixtureHandle $h -Sandbox
+    & (Join-Path $PSScriptRoot 'Mcp.Tests.ps1') -Executable $mcp -FixtureHandle $h -Sandbox
 
     & wsb.exe stop --id $script:id --raw
     if ($LASTEXITCODE -ne 0) { throw 'Unable to simulate external close' }
@@ -96,6 +96,11 @@ foreach ($arguments in @(@('CUA','Inspect'), @('CUA','Inspect',"Session=$session
     $new = @(ActiveIds | Where-Object { $before -notcontains $_ })
     Check ($created.ok -and $created.result.id -ceq 'Sandbox' -and $new.Count -eq 1 -and
         $new[0] -ne $script:id) 'An explicit MCP CreateSandbox replaces the externally closed guest'
+    $script:id = $new[0]
+    $stubHash = (Get-FileHash -LiteralPath $mcp).Hash
+    $coreHash = (Get-FileHash -LiteralPath (Join-Path (Split-Path $mcp) 'WUA-Core.dll')).Hash
+    Guest "if ((Get-FileHash C:\WuaIn\WUA-Host.exe).Hash -ne '$stubHash' -or (Get-FileHash C:\WuaIn\WUA-Core.dll).Hash -ne '$coreHash') { exit 1 }"
+    Check ((& $exe CUA Session List Session=Sandbox | ConvertFrom-Json).ok) 'CLI reaches the Worker started from the MCP stub and its matching DLL'
     $destroyed = McpCall 'cua_session_destroy' @{session='Sandbox'}
     Check ($destroyed.ok -and ((@(ActiveIds) -join ',') -eq ($before -join ','))) 'Destroy discards only the owned guest'
     $owned = $false

@@ -56,8 +56,8 @@ try {
     $create = $list | Where-Object name -eq cua_session_create_sandbox
     Check ($null -ne $create -and $null -eq $create.inputSchema.properties.session -and
         $props.session.oneOf.const -contains 'Sandbox') 'Discover explicit creation and the Sandbox selector'
-    $help = & $exe Help Keys | ConvertFrom-Json
-    Check ($help.ok -and $help.result.tools[0].inputSchema.properties.keys.description -match '\bWIN\b') 'Discover CLI keys offline'
+    $keys = $list | Where-Object name -eq cua_keys
+    Check ($keys.inputSchema.properties.keys.description -match '\bWIN\b') 'Discover supported keys over MCP'
     Check ((Request 2 'unknown').error.code -eq -32601) 'Unknown protocol method'
     Check ((Request 3 'tools/call' @{name='CUA Server';arguments=@{}}).error.code -eq -32602) 'Reject internal roles'
     [IO.File]::WriteAllBytes($file, [byte[]]@(65,13,10,66))

@@ -4,7 +4,7 @@ Runtime support and validation target Windows 11. Older Windows releases are not
 
 The [agent guide](../../AGENTS.md) describes the workflow. See [command lines and JSON examples](Examples.md). Use `WUA-CLI.exe CUA <Command> [Name=value]`; a leading hyphen is optional. Command, parameter and Keys key names are case-insensitive. Quote an entire argument containing spaces.
 
-The same exe without arguments serves MCP over stdio. [Client configuration](../../../../README.md). `tools/list` is the MCP reference; `Help [tool] [command] [operation]` is the CLI reference. MCP keys are an array (`["CTRL","A"]`); handles and runtime IDs stay strings even if all digits. `screenshot: true` returns a PNG image content block (up to 8 MiB); `outfile` saves to disk instead. The text content block carries the complete native JSON reply, including any observation on error. `isError` reflects `ok=false`, not a supplemental image failure.
+`WUA-MCP.exe` without arguments serves MCP over stdio; see [client configuration](../../../../README.md). `tools/list` is the MCP reference; `WUA-CLI.exe Help [tool] [command] [operation]` is the CLI reference. MCP keys are an array (`["CTRL","A"]`); handles and runtime IDs stay strings even if all digits. `screenshot: true` returns a PNG image content block (up to 8 MiB); `outfile` saves to disk instead. The text content block carries the complete native JSON reply, including any observation on error. `isError` reflects `ok=false`, not a supplemental image failure.
 
 ## Parameters and results
 

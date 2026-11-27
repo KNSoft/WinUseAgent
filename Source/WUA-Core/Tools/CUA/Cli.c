@@ -457,6 +457,46 @@ BuildCliError(
     return CuaBuildReply(NULL, Error, Reply);
 }
 
+// A Worker re-enters the same stub that launched it, before either public interface starts.
+LOGICAL
+WuaTryInternalRole(
+    _In_ int Argc,
+    _In_reads_(Argc) wchar_t** Argv,
+    _Out_ int* Status)
+{
+    DWORD SessionId;
+    if (Argc < 3 || _wcsicmp(Argv[1], L"CUA") != 0)
+    {
+        return FALSE;
+    }
+    PCWSTR Role = Argv[2];
+    if (_wcsicmp(Role, L"Server") == 0)
+    {
+        *Status = Argc == 3 ? CuaServerMain() : E_INVALIDARG;
+    } else if (_wcsicmp(Role, L"SandboxCall") == 0)
+    {
+        *Status = Argc == 4 ? CuaSandboxGuest(Argv[3]) : E_INVALIDARG;
+    } else if (_wcsicmp(Role, L"SessionLauncher") == 0)
+    {
+        *Status = Argc == 5 && Str_DecToUIntW(Argv[3], &SessionId) != FALSE
+            ? SessionLauncherMain(SessionId, Argv[4]) : E_INVALIDARG;
+    } else if (_wcsicmp(Role, L"ConfigureChildSession") == 0)
+    {
+        *Status = Argc == 6 && Str_DecToUIntW(Argv[4], &SessionId) != FALSE
+            ? ConfigureChildSessionMain(Argv[3], SessionId, Argv[5]) : E_INVALIDARG;
+    } else if (_wcsicmp(Role, L"TestRpc") == 0)
+    {
+        *Status = TestRpcMain(Argc - 3, Argv + 3);
+    } else if (_wcsicmp(Role, L"TestHost") == 0)
+    {
+        *Status = TestHostMain(Argc - 3, Argv + 3);
+    } else
+    {
+        return FALSE;
+    }
+    return TRUE;
+}
+
 int
 WuaCliMain(
     _In_ int Argc,
@@ -478,47 +518,11 @@ WuaCliMain(
     IJsonValue* Reply = NULL;
     PCWSTR Command;
     PCWSTR Invalid;
-    DWORD SessionId;
     HRESULT Hr;
     HRESULT Initialized;
     int ExitCode = 1;
     int Start = 1;
 
-    if (_wcsicmp(Tool, L"CUA") == 0 && Argc != 0)
-    {
-        if (_wcsicmp(Argv[0], L"SandboxCall") == 0)
-        {
-            return Argc == 2 ? CuaSandboxGuest(Argv[1]) : E_INVALIDARG;
-        }
-        if (_wcsicmp(Argv[0], L"TestRpc") == 0)
-        {
-            return TestRpcMain(Argc - 1, Argv + 1);
-        }
-        if (_wcsicmp(Argv[0], L"TestHost") == 0)
-        {
-            return TestHostMain(Argc - 1, Argv + 1);
-        }
-        if (_wcsicmp(Argv[0], L"Server") == 0)
-        {
-            return Argc == 1 ? CuaServerMain() : E_INVALIDARG;
-        }
-        if (_wcsicmp(Argv[0], L"SessionLauncher") == 0)
-        {
-            if (Argc != 3 || Str_DecToUIntW(Argv[1], &SessionId) == FALSE)
-            {
-                return E_INVALIDARG;
-            }
-            return SessionLauncherMain(SessionId, Argv[2]);
-        }
-        if (_wcsicmp(Argv[0], L"ConfigureChildSession") == 0)
-        {
-            if (Argc != 4 || Str_DecToUIntW(Argv[2], &SessionId) == FALSE)
-            {
-                return E_INVALIDARG;
-            }
-            return ConfigureChildSessionMain(Argv[1], SessionId, Argv[3]);
-        }
-    }
     Initialized = RoInitialize(RO_INIT_SINGLETHREADED);
     Hr = Initialized;
     if (FAILED(Hr))

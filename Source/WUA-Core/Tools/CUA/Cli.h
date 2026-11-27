@@ -14,6 +14,13 @@ LOGICAL
 WuaReplyOk(
     _In_ IJsonValue* Reply);
 
+_Success_(return != FALSE)
+LOGICAL
+WuaTryInternalRole(
+    _In_ int Argc,
+    _In_reads_(Argc) wchar_t** Argv,
+    _Out_ int* Status);
+
 int
 WuaCliMain(
     _In_ int Argc,

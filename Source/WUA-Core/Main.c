@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "Core.h"
 #include "Tools/CUA/Cli.h"
 #include "Mcp.h"
 
@@ -402,18 +403,37 @@ InitCommandParameters(
 }
 
 int
-_cdecl
-wmain(
-    _In_ int argc,
-    _In_reads_(argc) _Pre_z_ wchar_t** argv)
+__cdecl
+WuaRunCli(
+    _In_ int Argc,
+    _In_reads_(Argc) wchar_t** Argv)
 {
-    if (argc == 1 || (argc == 2 && _wcsicmp(argv[1], L"MCP") == 0))
+    int Status;
+    if (WuaTryInternalRole(Argc, Argv, &Status) != FALSE)
     {
-        return McpMain();
+        return Status;
     }
-    if (_wcsicmp(argv[1], L"Help") == 0)
+    if (Argc == 1)
     {
-        return McpHelp(argc - 2, argv + 2);
+        return McpHelp(0, Argv + 1);
     }
-    return WuaCliMain(argc - 2, argv + 2, argv[1]);
+    if (_wcsicmp(Argv[1], L"Help") == 0)
+    {
+        return McpHelp(Argc - 2, Argv + 2);
+    }
+    return WuaCliMain(Argc - 2, Argv + 2, Argv[1]);
+}
+
+int
+__cdecl
+WuaRunMcp(
+    _In_ int Argc,
+    _In_reads_(Argc) wchar_t** Argv)
+{
+    int Status;
+    if (WuaTryInternalRole(Argc, Argv, &Status) != FALSE)
+    {
+        return Status;
+    }
+    return Argc == 1 ? McpMain() : E_INVALIDARG;
 }

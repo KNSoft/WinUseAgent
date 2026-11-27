@@ -4,4 +4,6 @@
     <Platform Name="x86" />
   </Configurations>
   <Project Path="WUA-CLI/WUA-CLI.vcxproj" Id="7e7997d5-8e23-45a4-b1b2-25675e00100f" />
+  <Project Path="WUA-Core/WUA-Core.vcxproj" Id="bfc67020-f538-432a-a334-869b8af9491d" />
+  <Project Path="WUA-MCP/WUA-MCP.vcxproj" Id="86749714-1c70-4d11-9633-f8d41aefaed1" />
 </Solution>

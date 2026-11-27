@@ -1053,7 +1053,7 @@ CuaSessionCreateChild(
     if (Admin == STATUS_ACCESS_DENIED || Admin == STATUS_NOT_ALL_ASSIGNED)
     {
         return Failure(HRESULT_FROM_WIN32(ERROR_ELEVATION_REQUIRED), Detail,
-                       L"CreateChild requires an elevated parent Worker. Start WUA-CLI elevated "
+                       L"CreateChild requires an elevated parent Worker. Start the client elevated "
                        L"(e.g. via Run Elevate); an already running non-elevated Worker must be restarted.");
     }
     if (!NT_SUCCESS(Admin))
