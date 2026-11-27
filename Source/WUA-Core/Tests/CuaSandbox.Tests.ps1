@@ -57,6 +57,11 @@ try {
     $active = @(ActiveIds)
     Check ($reused.ok -and $list.result[0].state -eq 'ready' -and $active -contains $script:id -and
         $active.Count -eq ($before.Count + 1)) 'Independent CLI and MCP clients reuse only the owned guest'
+    $round = McpCall 'cua_control_begin' @{session='Sandbox'}
+    $status = & $exe CUA ControlStatus Session=Sandbox | ConvertFrom-Json
+    $ended = McpCall 'cua_control_end' @{session='Sandbox'}
+    Check ($round.result.state -eq 'active' -and $status.result.state -eq 'active' -and
+        $ended.result.state -eq 'ready') 'CLI and MCP share a control round in the selected desktop'
 
     $started = McpCall 'app_launch' @{session='Sandbox';program='C:\WuaIn\WUA-Host.exe';arguments='CUA TestHost Report=C:\Users\Public\wua-test.json'}
     $appeared = McpCall 'cua_wait_for' @{session='Sandbox';title='WUA CUA Test Fixture';state='visible'}

@@ -817,7 +817,7 @@ MayAct(
     _In_ const UIA_REQUEST* Request)
 {
     return Time_StopWatchStop(Request->Start, 1000) >= Request->Options.TimeoutMs
-        ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : CuaControlCheck(Request->Locator.InputGeneration);
+        ? HRESULT_FROM_WIN32(ERROR_TIMEOUT) : CuaControlPulse(Request->Locator.InputGeneration);
 }
 
 static

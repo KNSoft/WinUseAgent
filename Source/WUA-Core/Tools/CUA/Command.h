@@ -109,6 +109,8 @@ typedef enum _CUA_METHOD
     CuaMethodElementClick,
     CuaMethodWaitFor,
     CuaMethodControlStatus,
+    CuaMethodControlBegin,
+    CuaMethodControlEnd,
     CuaMethodAppList,
     CuaMethodAppLaunch,
     CuaMethodFileRecycle,

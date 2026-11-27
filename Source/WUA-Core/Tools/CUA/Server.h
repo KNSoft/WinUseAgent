@@ -59,12 +59,32 @@ CuaControlStart(
 VOID
 CuaControlStop(VOID);
 VOID
+CuaOverlayHide(VOID);
+VOID
+CuaOverlayClose(VOID);
+HRESULT
+CuaOverlayShow(VOID);
+HRESULT
+CuaOverlayUpdate(
+    _In_ DWORD SincePulse);
+LOGICAL
+CuaOverlayWindow(
+    _In_ HWND Window);
+VOID
+CuaControlUsed(VOID);
+HRESULT
+CuaControlRound(
+    _Inout_ CUA_COMMAND* Command);
+VOID
 CuaReleaseButtons(
     _Inout_ CUA_SERVER* Server);
 LONG
 CuaInputGeneration(VOID);
 HRESULT
 CuaControlCheck(
+    _In_ LONG Expected);
+HRESULT
+CuaControlPulse(
     _In_ LONG Expected);
 HRESULT
 CuaCheckInput(

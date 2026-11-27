@@ -382,6 +382,11 @@ CuaApp(
     }
     Startup.lpDesktop = L"winsta0\\default";
     NtQuerySystemTime(&Begin);
+    Hr = CuaControlPulse(Command->InputGeneration);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
     Hr = HRESULT_FROM_WIN32(PS_CreateProcess(Token, Program, Line, FALSE, 0, NULL, &Startup, &Started));
     if (FAILED(Hr))
     {

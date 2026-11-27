@@ -25,7 +25,9 @@ WUA-CLI.exe CUA Mouse Operation=Click Handle=<hex> X=120 Y=80
 WUA-CLI.exe CUA Text Handle=<hex> "Text=hello"
 ```
 
-`App List` discovers localized Start menu names. `App Launch` opens a name or absolute `.exe` as an ordinary user in the selected session. `CUA ControlStatus` reports when recent user input is pausing actions. Read-only inspection and `CUA WaitFor` remain available.
+During desktop control, a pale-blue border briefly deepens with each action. Press **Esc** to stop the round. Other keyboard and mouse input continues normally. `CUA ControlStatus` and read-only inspection remain available. Agents should call `CUA ControlEnd` when finished; after a user stop, only `CUA ControlBegin` on a new user request may start another round.
+
+`App List` discovers localized Start menu names. `App Launch` opens a name or absolute `.exe` as an ordinary user in the selected session.
 
 Choose another desktop only when the task calls for it:
 

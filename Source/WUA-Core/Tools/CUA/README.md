@@ -69,7 +69,13 @@ An Element locator is either `RuntimeId` (copied unchanged from Inspect), exact 
 
 `CUA WaitFor` (`cua_wait_for`) accepts `State=present|absent|visible|enabled|text` and `WaitMs` (default 5000, max 15000). For an element pass the same window Handle and locator; `State=text` requires exact `Text`, and refuses password controls. For a window use its nonzero `Handle` or exact, case-sensitive `Title` (title searches visible top-level windows). Timeout returns the last sample: `matches=-1` means unknown. A missing root, failed provider or deadline never establishes absence. Waits do not send input.
 
-`CUA ControlStatus` (`cua_control_status`) reports `state=ready|user|unavailable` and `remaining_ms`. External keyboard/mouse activity pauses input in that session until two seconds idle. Checks run before input and during long deliveries; read-only operations remain available. The Worker never blocks human input or retains key contents. External synthetic input (including some UIA providers) conservatively counts as user activity. This is best-effort coordination, not an exclusive lock: an OS call already submitted can finish after takeover.
+### Desktop control and Esc
+
+The first desktop action starts a round in the selected session. A click-through pale-blue gradient extends 54 logical pixels inward from each display edge. The hint at the top reads **WUA in control - Press Esc to stop**, in the system UI font. Submitting input briefly deepens the blue; after about 600 ms it returns to its resting shade. The indicator takes no focus and is excluded from WUA screenshots. Inspect and WaitFor alone never show it.
+
+`CUA ControlStatus` (`cua_control_status`) reports `ready`, `active`, `stopped` or `unavailable`. During an active round, an external Esc ends control and is consumed, including repeats and key-up. WUA's own Esc reaches the application. Other keyboard and mouse input passes through; focus, held-modifier and hit-target checks still apply. WUA releases its held buttons and rejects further input from the stopped round. An operation already submitted to Windows cannot be undone.
+
+Finish with `CUA ControlEnd` (`cua_control_end`). An abandoned active round also ends after a minute without an action in progress. **An Esc stop never expires in the running Worker**: observation, idle time and ControlEnd cannot clear it. Only on a new user request, call `CUA ControlBegin` (`cua_control_begin`) to start again. If the keyboard hook or capture exclusion is unavailable, desktop actions fail; observation remains possible.
 
 ```powershell
 WUA-CLI.exe CUA Mouse Operation=Click Handle=<hex> X=120 Y=80
@@ -115,7 +121,7 @@ Workers start hidden under the same account. Standard accounts operate directly;
 
 `CUA Session CreateSandbox` (`cua_session_create_sandbox {}`) starts and connects a Windows Sandbox and waits for its guest Worker and graphics desktop. It requires Windows Sandbox and [wsb.exe](https://learn.microsoft.com/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-cli) on Windows 11 24H2 or later. In MCP use the returned string `id` as `session`, e.g. `{"session":"Sandbox"}`. A second explicit CreateSandbox reuses a ready instance.
 
-`Session=Sandbox` is accepted by Inspect, WaitFor, ControlStatus, Window, Mouse, Keys, Text, Element, App List/Launch, Run Locate, Session List and Session Destroy. Only CreateSandbox starts a sandbox. `OutFile` is on the **host**, relative to the caller; `Run Locate` and `App Launch Program` take **absolute guest paths**. The sandbox has its own apps and files. Clipboard redirection is disabled. `Session List Session=Sandbox` checks guest readiness; unqualified List enumerates Windows logon sessions. Destroy (or closing the sandbox) discards the guest.
+`Session=Sandbox` is accepted by Inspect, WaitFor, ControlStatus/Begin/End, Window, Mouse, Keys, Text, Element, App List/Launch, Run Locate, Session List and Session Destroy. Only CreateSandbox starts a sandbox. `OutFile` is on the **host**, relative to the caller; `Run Locate` and `App Launch Program` take **absolute guest paths**. The sandbox has its own apps and files. Clipboard redirection is disabled. `Session List Session=Sandbox` checks guest readiness; unqualified List enumerates Windows logon sessions. Destroy (or closing the sandbox) discards the guest.
 
 ## Other tools
 

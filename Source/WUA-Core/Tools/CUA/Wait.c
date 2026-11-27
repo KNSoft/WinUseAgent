@@ -220,7 +220,7 @@ CuaWaitFor(
                     Sample.Matches = -1;
                     break;
                 }
-            } else if (IsWindow((HWND)UI_32ToHandle(Handle)))
+            } else if (IsWindow((HWND)UI_32ToHandle(Handle)) && CuaOverlayWindow((HWND)UI_32ToHandle(Handle)) == FALSE)
             {
                 if (NtUserGetAncestor((HWND)UI_32ToHandle(Handle), GA_ROOT) != (HWND)UI_32ToHandle(Handle))
                 {

@@ -329,8 +329,16 @@ CuaWindowList(
         NTSTATUS Status = NtUserBuildHwndList(NULL, NULL, FALSE, FALSE, 0, Capacity, Items, &Needed);
         if (NT_SUCCESS(Status) && Needed <= Capacity)
         {
+            ULONG Used = 0;
+            for (ULONG Index = 0; Index < Needed && Items[Index] != HWND_BOTTOM; ++Index)
+            {
+                if (CuaOverlayWindow(Items[Index]) == FALSE)
+                {
+                    Items[Used++] = Items[Index];
+                }
+            }
             *Windows = Items;
-            *Count = Needed;
+            *Count = Used;
             return S_OK;
         }
         Mem_Free(Items);

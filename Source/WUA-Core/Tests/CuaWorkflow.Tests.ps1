@@ -14,6 +14,7 @@ public static class WorkflowFixture {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr a, string b);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr w, int id);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f,int x,int y,uint data,UIntPtr tag);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr tag);
 }
 '@
 function Check([bool]$ok,[string]$label) { if (!$ok) { throw "FAIL: $label" }; "PASS: $label" }
@@ -55,17 +56,18 @@ try {
     Check (!$r.ok -and $r.result.matches -eq -1) 'Failed scope is unknown, never a successful absence'
     [WorkflowFixture]::mouse_event(1,1,0,0,[UIntPtr]::Zero)
     $state = Call CUA ControlStatus
-    $blocked = Call CUA Element Operation=Invoke $handle AutomationId=102
-    $read = Call CUA WaitFor $handle AutomationId=102 State=present
-    Check ($state.result.state -eq 'user' -and !$blocked.ok -and $blocked.details -match 'USER_CONTROL' -and $read.ok -and
-        (Get-Content -Raw $file | ConvertFrom-Json).clicks -eq 1) 'External untagged input pauses actions, leaving observation available'
-    Start-Sleep -Milliseconds 2100
+    [WorkflowFixture]::keybd_event(0x70,0,0,[UIntPtr]::Zero)
+    [WorkflowFixture]::keybd_event(0x70,0,2,[UIntPtr]::Zero)
     $r = Call CUA Element Operation=Click $handle AutomationId=102
-    Check ($r.ok -and (Call CUA ControlStatus).result.state -eq 'ready' -and
-        (Get-Content -Raw $file | ConvertFrom-Json).clicks -eq 2) 'Idle resumes control; WUA input does not trigger a takeover'
+    Check ($state.result.state -eq 'active' -and $r.ok -and (Get-Content -Raw $file | ConvertFrom-Json).clicks -eq 2) 'Ordinary external keyboard and mouse input does not interrupt the round'
+    $esc = Call CUA Keys $handle Keys=ESC
+    $report = Get-Content -Raw $file | ConvertFrom-Json
+    Check ($esc.ok -and $report.esc_downs -eq 1 -and $report.esc_ups -eq 1 -and (Call CUA ControlStatus).result.state -eq 'active') 'WUA-tagged Esc reaches the foreground application normally'
     $scroll = $obs.elements | Where-Object name -eq 'Scroll area' | Select-Object -First 1
     $p = $scroll.point_image_px
     $dragReply = "$file.drag"
+    $queuedReply = "$file.queued"
+    $queued = $null
     $drag = Start-Process $exe -ArgumentList @('CUA','Mouse','Operation=Drag',$handle,"X=$($p.x)","Y=$($p.y)",
         "ToX=$($p.x+15)","ToY=$($p.y+5)",'DurationMs=2800') -WindowStyle Hidden -RedirectStandardOutput $dragReply -PassThru
     try {
@@ -75,17 +77,39 @@ try {
             if ($drag.HasExited -or $clock.ElapsedMilliseconds -gt 4000) { throw 'Owned drag did not start' }
             Start-Sleep -Milliseconds 25
         } while ($true)
-        [WorkflowFixture]::mouse_event(1,1,0,0,[UIntPtr]::Zero)
+        $queued = Start-Process $exe -ArgumentList @('CUA','Element','Operation=Invoke',$handle,'AutomationId=102') `
+            -WindowStyle Hidden -RedirectStandardOutput $queuedReply -PassThru
+        Start-Sleep -Milliseconds 120
+        $foreignTag = [UIntPtr]::new([uint32]1234)
+        [WorkflowFixture]::keybd_event(27,0,0,$foreignTag)
+        [WorkflowFixture]::keybd_event(27,0,0,$foreignTag)
+        [WorkflowFixture]::keybd_event(27,0,2,$foreignTag)
         if (!$drag.WaitForExit(6500)) { throw 'Drag did not return after takeover' }
         $r = Get-Content -Raw -Encoding UTF8 $dragReply | ConvertFrom-Json
-        Check (!$r.ok -and $r.details -match 'USER_CONTROL' -and !(Get-Content -Raw $file | ConvertFrom-Json).mouse_down) 'Takeover interrupts an in-flight drag and releases the held button'
+        $report = Get-Content -Raw $file | ConvertFrom-Json
+        Check (!$r.ok -and $r.details -match 'USER_CONTROL' -and !$report.mouse_down -and $report.esc_downs -eq 1 -and
+            $report.esc_ups -eq 1) 'External Esc interrupts the drag, releases the button and consumes the entire stopping press'
+        if (!$queued.WaitForExit(4000)) { throw 'Queued command did not return after Esc' }
+        $pending = Get-Content -Raw -Encoding UTF8 $queuedReply | ConvertFrom-Json
+        Check (!$pending.ok -and $pending.details -match 'USER_CONTROL' -and $report.clicks -eq 2) 'Esc rejects an overlapping action without clicking'
     } finally {
         $drag.Dispose()
-        Remove-Item $dragReply -ErrorAction SilentlyContinue
+        if ($queued) { $queued.Dispose() }
+        Remove-Item $dragReply,$queuedReply -ErrorAction SilentlyContinue
     }
     $apps = Call App List 'NameContains=PowerShell'
     Check ($apps.ok -and @($apps.result).Count -gt 0) 'App List searches installed display names'
     Start-Sleep -Milliseconds 2100
+    $r = Call CUA Element Operation=Invoke $handle AutomationId=102
+    $read = Call CUA WaitFor $handle AutomationId=102 State=present
+    Check (!$r.ok -and $r.details -match 'USER_CONTROL' -and $read.ok -and (Call CUA ControlEnd).result.state -eq 'stopped' -and
+        (Get-Content -Raw $file | ConvertFrom-Json).clicks -eq 2) 'Waiting, observations and ControlEnd cannot resume a stopped round'
+    [WorkflowFixture]::keybd_event(27,0,0,[UIntPtr]::Zero)
+    [WorkflowFixture]::keybd_event(27,0,2,[UIntPtr]::Zero)
+    $null = Call CUA ControlStatus
+    $report = Get-Content -Raw $file | ConvertFrom-Json
+    Check ($report.esc_downs -eq 2 -and $report.esc_ups -eq 2) 'Subsequent user Esc outside control passes through'
+    Check ((Call CUA ControlBegin).result.state -eq 'active') 'An explicitly requested new round enables actions again'
     $r = Call App Launch 'Name=WUA nonexistent app f26602'
     Check (!$r.ok -and $r.hresult -eq -2147023728) 'Unknown app name does not launch a fallback'
     [void]$fixture.CloseMainWindow()
@@ -108,6 +132,7 @@ try {
         if ($first.result.disposition -eq 'new_process') { [void](Get-Process -Id $first.result.pid).CloseMainWindow() }
     }
 } finally {
+    $null = Call CUA ControlEnd
     if (!$fixture.HasExited) { $fixture.Kill(); $fixture.WaitForExit(3000) | Out-Null }
     $fixture.Dispose()
     Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue

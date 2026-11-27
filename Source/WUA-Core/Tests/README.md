@@ -8,7 +8,7 @@
 
 Run input tests in a disposable VM's interactive session, never on the physical host or a desktop in active human use. Tests create their own GUI and independently verify received messages, text, focus, coordinates, process identity and session lifecycle. An elevated runner is needed for cross-session fault injection.
 
-`CuaWorkflow.Tests.ps1 -Executable <WUA-CLI.exe> -DisposableDesktop` checks ordinary app launch, unique live locators across a control re-render, positive and negative waits, password redaction, and user takeover using external untagged input. Other human activity on the test desktop will intentionally pause its input.
+`CuaWorkflow.Tests.ps1 -Executable <WUA-CLI.exe> -DisposableDesktop` checks ordinary app launch, unique live locators across a control re-render, waits, password redaction, Esc ownership and held-input cleanup. `CuaIndicator.Tests.ps1 -Executable <WUA-CLI.exe> -ArtifactDirectory <directory> -DisposableDesktop` checks focus, click-through, independent HWND enumeration and exact fixture pixels underneath the edges and Esc hint in WGC/GDI window and desktop PNGs.
 
 ```powershell
 pwsh -File CuaHarness.Tests.ps1 -Executable <WUA-CLI.exe> -ArtifactDirectory <directory> -TestServerRestart -TestUiaTimeout

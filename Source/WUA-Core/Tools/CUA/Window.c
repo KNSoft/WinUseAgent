@@ -30,6 +30,11 @@ CuaOperate(
         goto Exit;
     }
     Resolved = TRUE;
+    Hr = CuaControlPulse(Command->InputGeneration);
+    if (FAILED(Hr))
+    {
+        goto Exit;
+    }
     if (Method == CuaMethodActivate)
     {
         Hr = CuaPrepareWindow(Command, &Window, TRUE);

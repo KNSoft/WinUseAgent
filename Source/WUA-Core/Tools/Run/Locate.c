@@ -4,6 +4,7 @@
 typedef struct _LOCATE_REQUEST
 {
     PCWSTR Path;
+    LONG InputGeneration;
     HRESULT Status;
 } LOCATE_REQUEST;
 
@@ -17,7 +18,11 @@ LocateThread(_In_ PVOID Context)
     Request->Status = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     if (SUCCEEDED(Request->Status))
     {
-        Request->Status = Shell_LocateItem(Request->Path);
+        Request->Status = CuaControlPulse(Request->InputGeneration);
+        if (SUCCEEDED(Request->Status))
+        {
+            Request->Status = Shell_LocateItem(Request->Path);
+        }
         CoUninitialize();
     }
     return 0;
@@ -32,6 +37,7 @@ CuaLocate(
     HANDLE Thread;
 
     Request.Path = CuaString(&Command->Request->Parameters, CuaParamPath, L"");
+    Request.InputGeneration = Command->InputGeneration;
     if (*Request.Path == UNICODE_NULL)
     {
         return CuaFail(Command, E_INVALIDARG, L"Path is required.");

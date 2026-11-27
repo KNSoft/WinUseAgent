@@ -209,7 +209,7 @@ CuaTargetWindow(
         return S_OK;
     }
     HWND Handle = (HWND)UI_32ToHandle(Value);
-    if (IsTopLevelWindow(Handle) == FALSE)
+    if (IsTopLevelWindow(Handle) == FALSE || CuaOverlayWindow(Handle) != FALSE)
     {
         return CuaFail(Command, E_INVALIDARG, L"Handle must identify a top-level window in the selected session.");
     }
@@ -297,6 +297,11 @@ CuaPrepareWindow(
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     if (NtUserGetForegroundWindow() != Window->Handle)
     {
+        HRESULT Hr = CuaCheckInput(Command);
+        if (FAILED(Hr))
+        {
+            return Hr;
+        }
         NtUserSetForegroundWindow(Window->Handle);
     }
     ULONGLONG Deadline = _Inline_GetTickCount64() + 1000;
@@ -618,7 +623,7 @@ CuaSend(
     _Inout_updates_(Count) INPUT* Inputs,
     _In_ UINT Count)
 {
-    HRESULT Hr = CuaCheckInput(Command);
+    HRESULT Hr = CuaControlPulse(Command->InputGeneration);
     if (FAILED(Hr))
     {
         return Hr;
@@ -712,11 +717,7 @@ HRESULT
 Dispatch(
     _Inout_ CUA_COMMAND* Command)
 {
-    HRESULT Hr = CuaValidateParameters(Command->Request, &Command->Error);
-    if (FAILED(Hr))
-    {
-        return Hr;
-    }
+    HRESULT Hr;
     switch (Command->Request->Method)
     {
     case CuaMethodCapabilities:
@@ -725,14 +726,25 @@ Dispatch(
         return CuaInspect(Command);
     case CuaMethodWaitFor:
         return CuaWaitFor(Command);
+    case CuaMethodControlBegin:
+    case CuaMethodControlEnd:
+        Hr = CuaControlRound(Command);
+        if (FAILED(Hr))
+        {
+            return Hr;
+        }
+        if (Command->Request->Method == CuaMethodControlEnd)
+        {
+            CuaReleaseButtons(Command->Server);
+        }
+        __fallthrough;
     case CuaMethodControlStatus:
         return CuaControlStatus(Command);
     case CuaMethodAppList:
     case CuaMethodAppLaunch:
         return CuaApp(Command);
     case CuaMethodLocate:
-        Hr = CuaCheckInput(Command);
-        return SUCCEEDED(Hr) ? CuaLocate(Command) : Hr;
+        return CuaLocate(Command);
     case CuaMethodActivate:
     case CuaMethodMinimize:
     case CuaMethodMaximize:
@@ -848,13 +860,19 @@ CuaExecute(
         goto Exit;
     }
     CUA_METHOD Method = Request->Method;
-    if ((Method >= CuaMethodClick && Method <= CuaMethodElementClick) ||
-        (Method >= CuaMethodLocate && Method <= CuaMethodCloseWindow) || Method == CuaMethodAppLaunch)
+    Hr = CuaValidateParameters(Request, &Command.Error);
+    if (FAILED(Hr))
+    {
+        goto Respond;
+    }
+    LOGICAL Input = (Method >= CuaMethodClick && Method <= CuaMethodElementClick) ||
+                    (Method >= CuaMethodLocate && Method <= CuaMethodCloseWindow) || Method == CuaMethodAppLaunch;
+    if (Input != FALSE)
     {
         Hr = CuaCheckInput(&Command);
         if (FAILED(Hr))
         {
-            goto Respond; // Do not queue an action during the user's control period.
+            goto Respond;
         }
     }
     if (Request->Method != CuaMethodCapabilities && Request->Method != CuaMethodWaitFor &&
@@ -880,7 +898,24 @@ CuaExecute(
                      L"The command was canceled before execution; no operation was submitted.");
         goto Respond;
     }
+    if (Input != FALSE)
+    {
+        Hr = CuaControlRound(&Command);
+        if (FAILED(Hr))
+        {
+            goto Respond;
+        }
+    }
     Hr = Dispatch(&Command);
+    if (Input != FALSE)
+    {
+        CuaControlUsed();
+        if (Command.InputGeneration != CuaInputGeneration())
+        {
+            Hr = CuaCheckInput(&Command);
+            CuaReleaseButtons(Server);
+        }
+    }
 Respond:
     if (FAILED(Hr) && SUCCEEDED(Command.Error.Status))
     {

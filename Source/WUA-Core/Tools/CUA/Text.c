@@ -311,6 +311,11 @@ MessageText(
             Character = 0x10000 + ((Character - 0xD800) << 10) + (Input->Text[Index + 1] - 0xDC00);
             Units = 2;
         }
+        Hr = CuaControlPulse(Input->Command->InputGeneration);
+        if (FAILED(Hr))
+        {
+            goto Exit;
+        }
         Error = UI_SendMessageTimeout(Input->Focus, Message, Character, 1, Flags, 250, NULL);
         if (Error != ERROR_SUCCESS)
         {

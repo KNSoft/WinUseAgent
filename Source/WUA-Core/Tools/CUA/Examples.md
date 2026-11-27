@@ -18,7 +18,7 @@ WUA-CLI.exe CUA WaitFor Handle=<hex> AutomationId=<id> State=text "Text=已保�
 WUA-CLI.exe CUA ControlStatus
 ```
 
-名称取自目标会话。遇到 `USER_CONTROL` 先让用户操作；可继续观察，不要重发上一步输入。
+名称取自目标会话。蓝色边框表示 WUA 正在操作；用户按 Esc 会结束本轮控制。遇到 `USER_CONTROL` 可继续观察，但不要重发输入；用户明确要求重新开始后，才用 `CUA ControlBegin`。正常完成时用 `CUA ControlEnd` 收起边框。
 
 MCP 客户端可直接调用 `cua_inspect`，例如参数 `{"handle":"00010234","max_depth":32,"name_contains":"搜索","screenshot":true}`。截图在 `content` 的 `image` 块；观察 JSON 在 `text` 块。CLI 用 `WUA-CLI.exe Help CUA Inspect` 查参数。
 

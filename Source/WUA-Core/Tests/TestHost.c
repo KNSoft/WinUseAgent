@@ -16,7 +16,7 @@ typedef struct _FIXTURE
     PWSTR Temporary, Text;
     IJsonValueStatics* Factory;
     HWND Window, Edit, Counter, Check, Scroll, Selection;
-    LONG Clicks, ScrollClicks, X1Clicks, X2Clicks, Vertical, Horizontal;
+    LONG Clicks, ScrollClicks, X1Clicks, X2Clicks, Vertical, Horizontal, EscapeDowns, EscapeUps;
     LONG DoubleClicks, RightClicks, MiddleClicks;
     LOGICAL HangUia, MouseDown, UnicodeMessages, DelayCharacter, ReplaceClipboard, ClipboardChanged;
     WNDPROC EditProc;
@@ -80,6 +80,14 @@ WriteReport(
         goto Exit;
     }
     Hr = Data_JsonObjectSetNumber(Factory, Report, L"clicks", State->Clicks);
+    if (SUCCEEDED(Hr))
+    {
+        Hr = Data_JsonObjectSetNumber(Factory, Report, L"esc_downs", State->EscapeDowns);
+    }
+    if (SUCCEEDED(Hr))
+    {
+        Hr = Data_JsonObjectSetNumber(Factory, Report, L"esc_ups", State->EscapeUps);
+    }
     if (FAILED(Hr))
     {
         goto Exit;
@@ -619,6 +627,17 @@ TestHostMain(
         MSG Message;
         while (GetMessageW(&Message, NULL, 0, 0) > 0)
         {
+            if (Message.wParam == VK_ESCAPE && (Message.message == WM_KEYDOWN || Message.message == WM_KEYUP))
+            {
+                if (Message.message == WM_KEYDOWN)
+                {
+                    ++State.EscapeDowns;
+                } else
+                {
+                    ++State.EscapeUps;
+                }
+                WriteReport(&State);
+            }
             if (State.Edit && Message.hwnd == State.Edit && Message.message == WM_KEYDOWN && Message.wParam == L'A' &&
                 GetKeyState(VK_CONTROL) < 0)
             {

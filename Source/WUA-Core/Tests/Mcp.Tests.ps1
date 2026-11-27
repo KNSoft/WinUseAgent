@@ -60,6 +60,7 @@ try {
     $keys = $list | Where-Object name -eq cua_keys
     Check ($keys.inputSchema.properties.keys.description -match '\bWIN\b') 'Discover supported keys over MCP'
     Check (@($list | Where-Object name -in 'cua_wait_for','cua_control_status','app_list','app_launch').Count -eq 4) 'Discover waiting, control status and target-session apps'
+    Check (@($list | Where-Object name -in 'cua_control_begin','cua_control_end').Count -eq 2) 'Discover explicit control round boundaries'
     $ambiguous = Request 'mixed-locator' 'tools/call' @{name='cua_invoke';arguments=@{handle='1';runtime_id='2';automation_id='ok'}}
     Check ($ambiguous.result.isError -and $ambiguous.result.content[0].text -match 'exactly one locator') 'Reject mixed locators before starting a Worker'
     Check ((Request 2 'unknown').error.code -eq -32601) 'Unknown protocol method'
